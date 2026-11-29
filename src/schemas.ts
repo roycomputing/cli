@@ -57,7 +57,7 @@ export const orders = z.object({
 });
 
 const usage = z.object({ usage: z.number().nullish() }).nullish();
-const container = z.object({
+const workspace = z.object({
   name: z.string().nullish(),
   status: z.string().nullish(),
   status_code: z.int().nullish(),
@@ -66,13 +66,13 @@ const container = z.object({
   devices: z.record(z.string(), z.record(z.string(), z.string())).nullish(),
   state: z.object({ cpu: usage, memory: usage }).nullish(),
 });
-export type Container = z.infer<typeof container>;
+export type Workspace = z.infer<typeof workspace>;
 const cache = z
   .object({
     lastUpdatedAt: time.nullable(),
     lastRefreshAttemptAt: time,
     previousRefreshAttemptAt: time.nullable(),
-    snapshot: z.object({ capturedAt: time, containers: z.array(container) }).nullable(),
+    snapshot: z.object({ capturedAt: time, workspaces: z.array(workspace) }).nullable(),
   })
   .nullable();
 export const detail = z.object({

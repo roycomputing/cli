@@ -1,4 +1,4 @@
-import { containerTable, withSshCommand } from "./container-list.js";
+import { workspaceTable, withSshCommand } from "./workspace-list.js";
 import { localTimezone } from "./timezone.js";
 import type { Command } from "commander";
 import { computerHelp, computerTarget, getComputers } from "./target.js";
@@ -58,16 +58,16 @@ export function registerComputers(program: Command): void {
   group
     .command("get")
     .argument("[id]", computerHelp, computerId)
-    .description("Show hardware, installation and containers")
+    .description("Show hardware, installation and workspaces")
     .action(async (explicit: string | undefined, _, cmd: Command) => {
       const { id, token } = await computerTarget(explicit, "a computer ID: roy computers get <id>");
       const data = await get(`computers/${id}`, detail, token);
       const { prettyName, server, stateCache, assignedUserId } = data.computer;
       const user = assignedUserId && !usesJson(cmd) ? await currentUser(token) : undefined;
       const snapshot = stateCache?.snapshot;
-      const containers = snapshot?.containers.map((c) => withSshCommand(c, server.ipv4)) ?? [];
+      const workspaces = snapshot?.workspaces.map((c) => withSshCommand(c, server.ipv4)) ?? [];
       if (snapshot) {
-        snapshot.containers = containers;
+        snapshot.workspaces = workspaces;
       }
       const { cpu, isBareMetal, memoryGb, diskGb, diskType, diskInterface } = server.specs;
       const storageInterface = diskInterface === "nvme" ? "NVMe" : diskInterface.toUpperCase();
@@ -91,8 +91,8 @@ export function registerComputers(program: Command): void {
           `Installation: ${plain(server.installation?.status ?? (server.isMarkedAsInstalling ? "installing" : "No installation in progress"))}`,
           "",
           snapshot
-            ? `Containers (updated ${timeAgo(snapshot.capturedAt)})\n${containerTable(containers)}`
-            : `Container list unavailable. Run roy containers list --computer ${id} to refresh it.`,
+            ? `Workspaces (updated ${timeAgo(snapshot.capturedAt)})\n${workspaceTable(workspaces)}`
+            : `Workspace list unavailable. Run roy workspaces list --computer ${id} to refresh it.`,
         ].join("\n"),
       );
     });

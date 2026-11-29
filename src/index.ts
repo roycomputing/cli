@@ -2,7 +2,7 @@
 import { Command, CommanderError } from "commander";
 import { accessToken, currentUser, logout, saveLogin } from "./credentials.js";
 import { registerComputers, registerOrders } from "./computers.js";
-import { registerContainers } from "./containers.js";
+import { registerWorkspaces } from "./workspaces.js";
 import { apiOrigin, plain } from "./http.js";
 import { deviceLogin } from "./oauth.js";
 import { example, output, usesJson } from "./output.js";
@@ -13,7 +13,7 @@ import { installedVersion, latestVersion, updateCommand, updateNotice } from "./
 const program = new Command()
   .name("roy")
   .configureHelp({ showGlobalOptions: true })
-  .description("Manage RoyComputing computers and containers")
+  .description("Manage RoyComputing computers and workspaces")
   .version(installedVersion)
   .option("--json", "write one JSON result on success")
   .showHelpAfterError()
@@ -99,7 +99,7 @@ example(
 );
 registerOrders(program);
 registerComputers(program);
-registerContainers(program);
+registerWorkspaces(program);
 registerKeys(program);
 
 try {

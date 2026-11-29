@@ -1,6 +1,6 @@
 # RoyComputing CLI
 
-Manage your computers, containers, orders and SSH keys from a terminal.
+Manage your computers, workspaces, orders and SSH keys from a terminal.
 
 ## Installation
 
@@ -29,15 +29,15 @@ roy auth login
 roy computers list
 ```
 
-If you have more than one computer, pass `--computer <id>` to container and SSH-key commands or `roy computers get <id>` to inspect one.
+If you have more than one computer, pass `--computer <id>` to workspace and SSH-key commands or `roy computers get <id>` to inspect one.
 
 ```sh
-roy containers create website
-roy containers list website --wait 120
-roy ssh-keys add --container website --key-file ~/.ssh/id_ed25519.pub
+roy workspaces create website
+roy workspaces list website --wait 120
+roy ssh-keys add --workspace website --key-file ~/.ssh/id_ed25519.pub
 ```
 
-Run the SSH command shown by `roy containers list`.
+Run the SSH command shown by `roy workspaces list`.
 
 Use `roy --help` to explore commands. Add `--json` for machine-readable output. Results go to stdout and errors to stderr. Exit codes are 0 for success, 1 for a failed operation and 2 for invalid arguments.
 

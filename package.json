@@ -1,7 +1,7 @@
 {
   "name": "@roycomputing/cli",
   "version": "0.1.1",
-  "description": "Manage RoyComputing computers and containers from your terminal.",
+  "description": "Manage RoyComputing computers and workspaces from your terminal.",
   "license": "MIT",
   "repository": {
     "type": "git",

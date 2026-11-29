@@ -3,7 +3,7 @@ import { InvalidArgumentError, Option, type Command } from "commander";
 import { computerHelp, computerTarget } from "./target.js";
 import { api, mutate } from "./client.js";
 import { json } from "./http.js";
-import { computerId, containerName, example, output, table, timeAgo } from "./output.js";
+import { computerId, workspaceName, example, output, table, timeAgo } from "./output.js";
 import { sshFingerprint } from "./ssh-fingerprint.js";
 import { sshKeys } from "./schemas.js";
 
@@ -84,9 +84,9 @@ export function registerKeys(program: Command): void {
   for (const verb of ["list", "add", "remove"]) {
     const cmd = group
       .command(verb)
-      .description(`${verb} SSH public keys for the host or one container`)
+      .description(`${verb} SSH public keys for the host or one workspace`)
       .option("--computer <id>", computerHelp, computerId)
-      .option("--container <name>", "target this container (default: host)", containerName);
+      .option("--workspace <name>", "target this workspace (default: host)", workspaceName);
     const fileHelp = "OpenSSH public key file, or - for stdin";
     if (verb === "remove") {
       cmd
@@ -104,12 +104,12 @@ export function registerKeys(program: Command): void {
     example(
       cmd,
       verb === "remove"
-        ? "ssh-keys remove --container website --fingerprint <fingerprint>"
-        : `ssh-keys ${verb} --container website${verb === "add" ? " --key-file ~/.ssh/id_ed25519.pub" : ""}`,
+        ? "ssh-keys remove --workspace website --fingerprint <fingerprint>"
+        : `ssh-keys ${verb} --workspace website${verb === "add" ? " --key-file ~/.ssh/id_ed25519.pub" : ""}`,
     ).action(
       async (options: {
         computer?: string;
-        container?: string;
+        workspace?: string;
         keyFile?: string;
         fingerprint?: string;
         comment?: string;
@@ -119,10 +119,10 @@ export function registerKeys(program: Command): void {
           cmd.error("Specify --fingerprint <fingerprint> or --key-file <path>.");
         }
         const { id: computer, token } = await computerTarget(options.computer);
-        const containerPath = options.container ? `/containers/${options.container}` : "";
-        const path = `computers/${computer}${containerPath}/ssh-keys`;
-        const hint = options.container
-          ? `Inspect with: roy containers list --computer ${computer}`
+        const workspacePath = options.workspace ? `/workspaces/${options.workspace}` : "";
+        const path = `computers/${computer}${workspacePath}/ssh-keys`;
+        const hint = options.workspace
+          ? `Inspect with: roy workspaces list --computer ${computer}`
           : undefined;
         if (verb === "list") {
           const data = await listKeys(path, token, hint);
@@ -144,7 +144,7 @@ export function registerKeys(program: Command): void {
           output(cmd, data, text);
           return;
         }
-        const inspect = `roy ssh-keys list --computer ${computer}${options.container ? ` --container ${options.container}` : ""}`;
+        const inspect = `roy ssh-keys list --computer ${computer}${options.workspace ? ` --workspace ${options.workspace}` : ""}`;
         let key = file?.key;
         if (options.fingerprint) {
           const { keys } = await listKeys(path, token, hint);
@@ -162,10 +162,10 @@ export function registerKeys(program: Command): void {
           cmd,
           {
             computer,
-            container: options.container,
+            workspace: options.workspace,
             status: verb === "add" ? "present" : "absent",
           },
-          `SSH public key is ${verb === "add" ? "present" : "absent"} on ${options.container ?? "the host"}.`,
+          `SSH public key is ${verb === "add" ? "present" : "absent"} on ${options.workspace ?? "the host"}.`,
         );
       },
     );

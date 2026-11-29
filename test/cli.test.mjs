@@ -24,7 +24,7 @@ const computer = {
 };
 const snapshot = {
   capturedAt: observed,
-  containers: [
+  workspaces: [
     {
       name: "website",
       status: "Running",
@@ -322,7 +322,7 @@ test("commands cover every product endpoint and preserve explicit output format"
   assert.equal(detail.computer.assignedUserId, "user_fixture");
   assert.equal(detail.computer.stateCache.snapshot.capturedAt, capturedAt);
   assert.equal(
-    detail.computer.stateCache.snapshot.containers[0].sshCommand,
+    detail.computer.stateCache.snapshot.workspaces[0].sshCommand,
     "ssh -p 2345 roy@192.0.2.1",
   );
   assert.deepEqual(
@@ -332,34 +332,34 @@ test("commands cover every product endpoint and preserve explicit output format"
   const humanDetail = await run(["computers", "get", id]);
   assert.equal(humanDetail.code, 0, humanDetail.err);
   assert.match(humanDetail.out, /^Assigned user: user_fixture$/m);
-  assert.match(humanDetail.out, /^Containers \(updated 3 hours ago\)$/m);
+  assert.match(humanDetail.out, /^Workspaces \(updated 3 hours ago\)$/m);
   assert.match(humanDetail.out, /website\s+Running\s+—\s+ssh -p 2345 roy@192\.0\.2\.1/);
-  computerCache = { ...cache, snapshot: { ...snapshot, containers: [] } };
-  assert.match((await run(["computers", "get", id])).out, /^No containers\.$/m);
+  computerCache = { ...cache, snapshot: { ...snapshot, workspaces: [] } };
+  assert.match((await run(["computers", "get", id])).out, /^No workspaces\.$/m);
   computerCache = null;
   assert.match(
     (await run(["computers", "get", id])).out,
-    /Container list unavailable.*roy containers list/,
+    /Workspace list unavailable.*roy workspaces list/,
   );
   await check(["computers", "reinstall", id], "POST", base + "/start-installation", {
     timezone: "Asia/Taipei",
   });
   const created = await check(
-    ["containers", "create", "website", ...target],
+    ["workspaces", "create", "website", ...target],
     "POST",
-    base + "/containers",
+    base + "/workspaces",
     { name: "website", timezone: "Asia/Taipei" },
   );
   assert.equal(created.status, "accepted");
   for (const verb of ["start", "stop", "delete"]) {
     await check(
-      ["containers", verb, "website", ...target],
+      ["workspaces", verb, "website", ...target],
       verb === "delete" ? "DELETE" : "POST",
-      base + "/containers/website" + (verb === "delete" ? "" : "/" + verb),
+      base + "/workspaces/website" + (verb === "delete" ? "" : "/" + verb),
     );
   }
   const beforeList = requests.length;
-  const list = await run(["containers", "list", ...target]);
+  const list = await run(["workspaces", "list", ...target]);
   assert.equal(list.code, 0, list.err);
   assert.match(list.out, /SSH COMMAND/);
   assert.match(list.out, /^Last updated 3 hours ago$/m);
@@ -372,8 +372,8 @@ test("commands cover every product endpoint and preserve explicit output format"
     ],
   );
   for (const name of [null, "website"]) {
-    const path = base + (name ? "/containers/website/ssh-keys" : "/ssh-keys");
-    const args = name ? [...target, "--container", name] : target;
+    const path = base + (name ? "/workspaces/website/ssh-keys" : "/ssh-keys");
+    const args = name ? [...target, "--workspace", name] : target;
     await check(["ssh-keys", "list", ...args], "GET", path);
     await check(
       ["ssh-keys", "add", ...args, "--key-file", "-", "--comment", "public"],
@@ -512,7 +512,7 @@ test("omitted computer IDs resolve a sole assignment and cache it per saved logi
     if (path === `/v1/computers/${secondId}/ssh-keys`) return [200, { keys: [] }];
     if (path === `/v1/computers/${id}`)
       return [200, { computer: { ...computer, server, stateCache: cache } }];
-    if (path === `/v1/computers/${id}/containers`) return [202];
+    if (path === `/v1/computers/${id}/workspaces`) return [202];
     throw new Error("Unexpected route");
   });
   const dir = join(directory, "roycomputing");
@@ -530,12 +530,12 @@ test("omitted computer IDs resolve a sole assignment and cache it per saved logi
     }),
   );
   const saved = (...args) => run(["--json", ...args], { token: "" });
-  const none = await saved("containers", "create", "site");
+  const none = await saved("workspaces", "create", "site");
   assert.equal(none.code, 1);
   assert.match(none.err, /No active computer is assigned to you/);
   assert.equal(none.out, "");
   rows = [computer, { ...computer, id: secondId }];
-  const ambiguous = await saved("containers", "create", "site");
+  const ambiguous = await saved("workspaces", "create", "site");
   assert.equal(ambiguous.code, 1);
   assert.match(ambiguous.err, /More than one.*--computer <id>.*roy computers list/);
   const positional = await saved("computers", "get");
@@ -545,18 +545,18 @@ test("omitted computer IDs resolve a sole assignment and cache it per saved logi
 
   rows = [computer];
   const before = discoveries;
-  const results = await Promise.all([saved("containers", "list"), saved("computers", "get")]);
+  const results = await Promise.all([saved("workspaces", "list"), saved("computers", "get")]);
   for (const result of results) assert.equal(result.code, 0, result.err);
   assert.equal(discoveries, before + 1);
   rows = [];
   const explicit = await saved("ssh-keys", "list", "--computer", secondId);
   assert.equal(explicit.code, 0, explicit.err);
   assert.equal(requests.at(-1).path, `/v1/computers/${secondId}/ssh-keys`);
-  const create = await saved("containers", "create", "site");
+  const create = await saved("workspaces", "create", "site");
   assert.equal(create.code, 0, create.err);
   assert.equal(JSON.parse(create.out).computer, id);
   assert.equal(discoveries, before + 1);
-  const external = await run(["containers", "list"]);
+  const external = await run(["workspaces", "list"]);
   assert.equal(external.code, 1);
   assert.match(external.err, /No active computer/);
 
@@ -571,12 +571,12 @@ test("omitted computer IDs resolve a sole assignment and cache it per saved logi
 
 test("errors stay on stderr, invalid targets and private key inputs never reach the API", async (t) => {
   const { run, requests } = await fixture(t, () => [503, { error: "Service unavailable" }]);
-  const error = await run(["containers", "create", "website", ...target, "--json"]);
+  const error = await run(["workspaces", "create", "website", ...target, "--json"]);
   assert.equal(error.code, 1);
   assert.equal(error.out, "");
-  assert.match(error.err, /HTTP 503.*roy containers list/);
+  assert.match(error.err, /HTTP 503.*roy workspaces list/);
   assert.equal(requests.length, 1);
-  assert.equal((await run(["containers", "delete", "..", ...target])).code, 2);
+  assert.equal((await run(["workspaces", "delete", "..", ...target])).code, 2);
   for (const input of [
     "-----BEGIN PRIVATE KEY-----\nfixture",
     publicKey + "\n" + publicKey + "\n",
@@ -747,14 +747,14 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.equal((await run(["auth", "status"], saved)).code, 1);
 });
 
-test("listing a named container waits for an SSH address, respects cooldown, and excludes the host SSH port", async (t) => {
+test("listing a named workspace waits for an SSH address, respects cooldown, and excludes the host SSH port", async (t) => {
   let count = 0;
   let first;
   let available = true;
   const { run, requests } = await fixture(t, ({ path }) => {
     if (path.endsWith("/refresh-state")) {
       count++;
-      const item = structuredClone(snapshot.containers[0]);
+      const item = structuredClone(snapshot.workspaces[0]);
       if (count === 1) {
         first = Date.now();
         item.config = { "user.roycomputing.is-marked-as": "creating" };
@@ -772,7 +772,7 @@ test("listing a named container waits for an SSH address, respects cooldown, and
             ...cache,
             snapshot: {
               ...snapshot,
-              containers: [item, { ...item, name: "other", status: "Stopped" }],
+              workspaces: [item, { ...item, name: "other", status: "Stopped" }],
             },
           },
         },
@@ -780,37 +780,37 @@ test("listing a named container waits for an SSH address, respects cooldown, and
     }
     return [200, { computer: { ...computer, server, stateCache: cache } }];
   });
-  const ready = await run(["containers", "list", "website", ...target, "--wait", "10", "--json"]);
+  const ready = await run(["workspaces", "list", "website", ...target, "--wait", "10", "--json"]);
   assert.equal(ready.code, 0, ready.err);
   assert.deepEqual(JSON.parse(ready.out), {
-    containers: [{ ...snapshot.containers[0], sshCommand: "ssh -p 2345 roy@192.0.2.1" }],
+    workspaces: [{ ...snapshot.workspaces[0], sshCommand: "ssh -p 2345 roy@192.0.2.1" }],
     updatedAt: observed,
   });
   assert.equal(count, 2);
   available = false;
   const before = requests.length;
-  const unavailable = await run(["containers", "list", ...target, "--json"]);
+  const unavailable = await run(["workspaces", "list", ...target, "--json"]);
   assert.equal(unavailable.code, 0, unavailable.err);
   assert.deepEqual(
-    JSON.parse(unavailable.out).containers.map((c) => [c.name, c.sshCommand]),
+    JSON.parse(unavailable.out).workspaces.map((c) => [c.name, c.sshCommand]),
     [
       ["website", null],
       ["other", null],
     ],
   );
   assert.equal(requests.length, before + 1);
-  const timeout = await run(["containers", "list", "website", ...target, "--wait", "1"]);
+  const timeout = await run(["workspaces", "list", "website", ...target, "--wait", "1"]);
   assert.equal(timeout.code, 1);
   assert.match(timeout.err, /No SSH address available for website yet/);
-  const missing = await run(["containers", "list", ...target, "--wait", "1"]);
+  const missing = await run(["workspaces", "list", ...target, "--wait", "1"]);
   assert.equal(missing.code, 2);
-  assert.match(missing.err, /Specify the container/);
+  assert.match(missing.err, /Specify the workspace/);
 });
 
-test("waiting for a container lets it appear and reports what the last list showed at timeout", async (t) => {
+test("waiting for a workspace lets it appear and reports what the last list showed at timeout", async (t) => {
   let polls = 0;
   let retryAfterMs = 1000;
-  let nextSnapshot = () => (polls === 1 ? { ...snapshot, containers: [] } : snapshot);
+  let nextSnapshot = () => (polls === 1 ? { ...snapshot, workspaces: [] } : snapshot);
   const { run } = await fixture(t, ({ path }) => {
     if (path.endsWith("/refresh-state")) {
       polls++;
@@ -825,7 +825,7 @@ test("waiting for a container lets it appear and reports what the last list show
     }
     return [200, { computer: { ...computer, server, stateCache: cache } }];
   });
-  const args = ["containers", "list", "website", ...target, "--wait"];
+  const args = ["workspaces", "list", "website", ...target, "--wait"];
   const ready = await run([...args, "10"]);
   assert.equal(ready.code, 0, ready.err);
   assert.match(ready.out, /ssh -p 2345/);
@@ -834,14 +834,14 @@ test("waiting for a container lets it appear and reports what the last list show
   retryAfterMs = 60_000;
   nextSnapshot = () => ({
     ...snapshot,
-    containers: [{ ...snapshot.containers[0], name: "other" }],
+    workspaces: [{ ...snapshot.workspaces[0], name: "other" }],
   });
   const started = Date.now();
   const absent = await run([...args, "1"]);
   assert.equal(absent.code, 1);
   assert.match(
     absent.err,
-    /No container named website in the latest list\. Check with roy containers list --computer/,
+    /No workspace named website in the latest list\. Check with roy workspaces list --computer/,
   );
   assert.ok(Date.now() - started >= 1000);
   assert.equal(polls, 3);
@@ -849,7 +849,7 @@ test("waiting for a container lets it appear and reports what the last list show
   nextSnapshot = () => null;
   const unknown = await run([...args, "1"]);
   assert.equal(unknown.code, 1);
-  assert.match(unknown.err, /Container list unavailable/);
+  assert.match(unknown.err, /Workspace list unavailable/);
 });
 
 test("SSH-key listings show the file modification time only when available", async (t) => {
@@ -857,7 +857,7 @@ test("SSH-key listings show the file modification time only when available", asy
   const keys = [];
   const { run } = await fixture(t, ({ path }) => [
     200,
-    path.includes("/containers/") ? { keys: [] } : { keys, lastModifiedAt },
+    path.includes("/workspaces/") ? { keys: [] } : { keys, lastModifiedAt },
   ]);
   const args = ["ssh-keys", "list", ...target];
   const host = await run(args);
@@ -868,11 +868,11 @@ test("SSH-key listings show the file modification time only when available", asy
   const populated = await run(args);
   assert.equal(populated.code, 0, populated.err);
   assert.match(populated.out, /^Last modified 3 hours ago\nFINGERPRINT +COMMENT\n/);
-  const containerArgs = [...args, "--container", "website"];
-  const container = await run(containerArgs);
-  assert.equal(container.code, 0, container.err);
-  assert.equal(container.out, "No SSH keys.\n");
-  assert.deepEqual(JSON.parse((await run([...containerArgs, "--json"])).out), { keys: [] });
+  const workspaceArgs = [...args, "--workspace", "website"];
+  const workspace = await run(workspaceArgs);
+  assert.equal(workspace.code, 0, workspace.err);
+  assert.equal(workspace.out, "No SSH keys.\n");
+  assert.deepEqual(JSON.parse((await run([...workspaceArgs, "--json"])).out), { keys: [] });
 });
 
 test("SSH-key fingerprints match OpenSSH and identify the exact key on the selected target", async (t) => {
@@ -907,10 +907,10 @@ test("SSH-key fingerprints match OpenSSH and identify the exact key on the selec
   const json = await run(["ssh-keys", "list", ...target, "--json"]);
   assert.deepEqual(JSON.parse(json.out).keys[0], { ...entry, fingerprint });
 
-  for (const container of [undefined, "website"]) {
+  for (const workspace of [undefined, "website"]) {
     const args = ["ssh-keys", "remove", ...target, "--fingerprint", fingerprint];
-    if (container) args.push("--container", container);
-    const path = `/v1/computers/${id}${container ? "/containers/website/ssh-keys" : "/ssh-keys"}`;
+    if (workspace) args.push("--workspace", workspace);
+    const path = `/v1/computers/${id}${workspace ? "/workspaces/website/ssh-keys" : "/ssh-keys"}`;
     const before = requests.length;
     const result = await run(args);
     assert.equal(result.code, 0, result.err);

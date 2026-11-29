@@ -56,7 +56,7 @@ export function computerId(value: string): string {
   return value;
 }
 
-export function containerName(value: string): string {
+export function workspaceName(value: string): string {
   if (!/^[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?![\s\S])/u.test(value)) {
     throw new InvalidArgumentError(
       "Use 1–63 ASCII letters, digits or hyphens. Start with a letter and end with a letter or digit.",
