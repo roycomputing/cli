@@ -178,6 +178,10 @@ test("cached updates are per origin and installation, including help, JSON and f
   state.updateChecks[standalone ? "standalone" : "npm"].latest = installed;
   await writeFile(file, JSON.stringify(state));
   assert.equal((await run(["--version"])).err, "");
+  const version = await run(["version"]);
+  assert.equal(version.code, 0, version.err);
+  assert.equal(version.out.trim(), installed);
+  assert.equal(version.err, `Install type: ${standalone ? "standalone" : "npm"}\n`);
 });
 
 test(
@@ -274,6 +278,9 @@ test(
     registryStatus = 503;
     const failed = await call(["version", "--check"]);
     assert.equal(failed.code, 1);
+    const diagnostics =
+      "Install type: npm\nUpdate check URL: https://registry.npmjs.org/@roycomputing%2Fcli/latest\n";
+    assert.ok(failed.err.startsWith(diagnostics), failed.err);
     assert.match(failed.err, /HTTP 503/);
     assert.equal(checks(), 4);
     // A failed explicit check also resets the automatic retry deadline.
@@ -283,6 +290,7 @@ test(
     registryStatus = 200;
     const forced = await call(["--json", "version", "--check"]);
     assert.equal(forced.code, 0, forced.err);
+    assert.equal(forced.err, diagnostics);
     assert.equal(
       JSON.parse(forced.out).updateCommand,
       "npm install --global @roycomputing/cli@latest",

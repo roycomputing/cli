@@ -9,20 +9,21 @@ const retryMs = 5 * 60_000;
 
 // Set by bun build --compile. The npm entry point uses the registry even if launched with Bun.
 declare const ROY_STANDALONE: boolean;
-const releaseSource =
+export const releaseSource =
   // oxlint-disable-next-line unicorn/no-typeof-undefined -- The npm build has no such binding.
   typeof ROY_STANDALONE !== "undefined" && ROY_STANDALONE ? "standalone" : "npm";
 
-async function publishedVersion(): Promise<string> {
-  const github = releaseSource === "standalone";
-  const url = github
+export const updateCheckUrl =
+  releaseSource === "standalone"
     ? "https://api.github.com/repos/roycomputing/cli/releases/latest"
     : "https://registry.npmjs.org/@roycomputing%2Fcli/latest";
-  const response = await request(url, { signal: AbortSignal.timeout(2000) });
+
+async function publishedVersion(): Promise<string> {
+  const response = await request(updateCheckUrl, { signal: AbortSignal.timeout(2000) });
   if (!response.ok) {
     throw new Error(`Could not check for a roy update (HTTP ${response.status}).`);
   }
-  if (github) {
+  if (releaseSource === "standalone") {
     const { tag_name: tag } = await json(
       response,
       z.object({

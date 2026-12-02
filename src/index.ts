@@ -8,7 +8,14 @@ import { deviceLogin, sendCliPing } from "./oauth.js";
 import { example, output, usesJson } from "./output.js";
 import { refreshProfile, userLabel } from "./profile.js";
 import { registerKeys } from "./ssh-keys.js";
-import { installedVersion, latestVersion, updateCommand, updateNotice } from "./updates.js";
+import {
+  installedVersion,
+  latestVersion,
+  releaseSource,
+  updateCheckUrl,
+  updateCommand,
+  updateNotice,
+} from "./updates.js";
 
 const program = new Command()
   .name("roy")
@@ -34,10 +41,12 @@ const version = program
   .option("--check", "check for the latest published version now")
   .action(async (options: { check?: boolean }, cmd: Command) => {
     noticeMode = "cached";
+    process.stderr.write(`Install type: ${releaseSource}\n`);
     if (!options.check) {
       output(cmd, { installed: installedVersion }, installedVersion);
       return;
     }
+    process.stderr.write(`Update check URL: ${updateCheckUrl}\n`);
     const latest = await latestVersion("force");
     const command = updateCommand(latest);
     output(
