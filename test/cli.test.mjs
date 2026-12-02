@@ -601,8 +601,8 @@ test("errors stay on stderr, invalid targets and private key inputs never reach 
 });
 
 test("device approval, concurrent refresh, verified identity and logout", async (t) => {
-  let confirmations = 0;
-  let confirmationUnavailable = false;
+  let pings = 0;
+  let pingUnavailable = false;
   let rotations = 0;
   let profileRequests = 0;
   let denyStatus = false;
@@ -617,13 +617,13 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   const { run, requests, origin, directory } = await fixture(t, async (call, base) => {
     const { path, auth, method, userAgent, body } = call;
     if (path === "/v1/auth/hi-from-cli") {
-      confirmations++;
+      pings++;
       assert.equal(auth, "Bearer access-one");
       assert.equal(method, "POST");
       assert.equal(body, "");
       assert.equal(userAgent, `roy-cli/${pkg.version} (${process.platform}; ${process.arch})`);
       assert.equal(JSON.parse(await readFile(join(dir, file), "utf8")).accessToken, "access-one");
-      return confirmations === 1 || confirmationUnavailable ? [503, {}] : [204];
+      return pings === 1 || pingUnavailable ? [503, {}] : [204];
     }
     if (path === "/v1/auth/cli-config") return [200, { issuer: base, clientId: "public-client" }];
     if (path === "/.well-known/oauth-authorization-server")
@@ -706,8 +706,8 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   const saved = { token: "" };
   const login = await run(["auth", "login"], saved);
   assert.equal(login.code, 0, login.err);
-  assert.equal(confirmations, 2);
-  assert.doesNotMatch(login.err, /could not confirm/);
+  assert.equal(pings, 2);
+  assert.doesNotMatch(login.err, /CLI ping could not be recorded/);
   assert.equal(login.out.trim(), "Signed in as Alex Lee (alex@example.test) in Example Org.");
   assert.match(login.err, /approve\?code=AB-CD/);
   assert.doesNotMatch(login.err + login.out, /private-device|private-refresh|access-one/);
@@ -766,16 +766,19 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.deepEqual(JSON.parse(await readFile(join(dir, file), "utf8")), updateState);
   assert.equal(requests.at(-1).path, "/revoke");
   assert.equal((await run(["auth", "status"], saved)).code, 1);
-  assert.equal(confirmations, 2);
+  assert.equal(pings, 2);
 
-  confirmationUnavailable = true;
+  pingUnavailable = true;
   rotations = 0;
   profileUnavailable = false;
-  const unconfirmed = await run(["auth", "login", "--json"], saved);
-  assert.equal(unconfirmed.code, 0, unconfirmed.err);
-  assert.equal(confirmations, 5);
-  assert.match(unconfirmed.err, /Credentials saved, but the API could not confirm/);
-  assert.deepEqual(JSON.parse(unconfirmed.out), { ...ids, ...fields, api: origin });
+  const loginWithFailedPing = await run(["auth", "login", "--json"], saved);
+  assert.equal(loginWithFailedPing.code, 0, loginWithFailedPing.err);
+  assert.equal(pings, 5);
+  assert.match(
+    loginWithFailedPing.err,
+    /Credentials saved, but the CLI ping could not be recorded/,
+  );
+  assert.deepEqual(JSON.parse(loginWithFailedPing.out), { ...ids, ...fields, api: origin });
   assert.equal((await run(["auth", "status"], saved)).code, 0);
 });
 

@@ -116,7 +116,7 @@ export async function deviceLogin(): Promise<Credential> {
   throw new Error("Login code expired. Run roy auth login to get a new code.");
 }
 
-export async function confirmLogin(token: string): Promise<boolean> {
+export async function sendCliPing(token: string): Promise<boolean> {
   const url = `${apiOrigin()}/v1/auth/hi-from-cli`;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const response = await request(url, {
