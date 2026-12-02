@@ -50,7 +50,7 @@ async function oauthError(response: Response): Promise<string> {
 }
 
 export async function deviceLogin(): Promise<Credential> {
-  const config = await request(`${apiOrigin()}/v1/cli/auth/config`);
+  const config = await request(`${apiOrigin()}/v1/auth/cli-config`);
   await checkResponse(config);
   const { clientId, issuer } = await json(
     config,
@@ -114,6 +114,41 @@ export async function deviceLogin(): Promise<Credential> {
     }
   }
   throw new Error("Login code expired. Run roy auth login to get a new code.");
+}
+
+export async function confirmLogin(token: string): Promise<boolean> {
+  const url = `${apiOrigin()}/v1/auth/hi-from-cli`;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const response = await request(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => null);
+    if (response?.ok) {
+      return true;
+    }
+    if (
+      attempt === 3 ||
+      (response && response.status < 500 && ![408, 429].includes(response.status))
+    ) {
+      break;
+    }
+    let delay = attempt * 250;
+    const retryAfter = response?.headers.get("Retry-After");
+    if (retryAfter) {
+      const wait = /^\d+$/u.test(retryAfter)
+        ? Number(retryAfter) * 1000
+        : Date.parse(retryAfter) - Date.now();
+      if (wait > 3000) {
+        break;
+      }
+      if (Number.isFinite(wait)) {
+        delay = Math.max(delay, wait);
+      }
+    }
+    await sleep(delay);
+  }
+  return false;
 }
 
 export async function refreshCredential(current: Credential): Promise<Credential> {

@@ -4,7 +4,7 @@ import { accessToken, currentUser, logout, saveLogin } from "./credentials.js";
 import { registerComputers, registerOrders } from "./computers.js";
 import { registerWorkspaces } from "./workspaces.js";
 import { apiOrigin, plain } from "./http.js";
-import { deviceLogin } from "./oauth.js";
+import { confirmLogin, deviceLogin } from "./oauth.js";
 import { example, output, usesJson } from "./output.js";
 import { refreshProfile, userLabel } from "./profile.js";
 import { registerKeys } from "./ssh-keys.js";
@@ -65,6 +65,11 @@ example(
       const credentials = await deviceLogin();
       const user = await refreshProfile(credentials.accessToken);
       await saveLogin({ ...credentials, profile: user, profileAttemptAt: Date.now() });
+      if (!(await confirmLogin(credentials.accessToken))) {
+        process.stderr.write(
+          "Credentials saved, but the API could not confirm this login for onboarding.\n",
+        );
+      }
       output(
         cmd,
         { ...user, api: apiOrigin() },

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import pkg from "../package.json" with { type: "json" };
 
 const entryPoint = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const id = "comp_aB3dE5gH7jK";
@@ -70,7 +71,13 @@ async function fixture(t, handler) {
     try {
       let body = "";
       for await (const chunk of req) body += chunk;
-      const call = { path: req.url, method: req.method, auth: req.headers.authorization, body };
+      const call = {
+        path: req.url,
+        method: req.method,
+        auth: req.headers.authorization,
+        userAgent: req.headers["user-agent"],
+        body,
+      };
       requests.push(call);
       const [status, data] = await handler(call, origin);
       res.writeHead(status, { "content-type": "application/json" });
@@ -594,6 +601,8 @@ test("errors stay on stderr, invalid targets and private key inputs never reach 
 });
 
 test("device approval, concurrent refresh, verified identity and logout", async (t) => {
+  let confirmations = 0;
+  let confirmationUnavailable = false;
   let rotations = 0;
   let profileRequests = 0;
   let denyStatus = false;
@@ -605,8 +614,18 @@ test("device approval, concurrent refresh, verified identity and logout", async 
     email: "alex@example.test",
     orgName: "Example Org",
   };
-  const { run, requests, origin, directory } = await fixture(t, ({ path, auth, body }, base) => {
-    if (path === "/v1/cli/auth/config") return [200, { issuer: base, clientId: "public-client" }];
+  const { run, requests, origin, directory } = await fixture(t, async (call, base) => {
+    const { path, auth, method, userAgent, body } = call;
+    if (path === "/v1/auth/hi-from-cli") {
+      confirmations++;
+      assert.equal(auth, "Bearer access-one");
+      assert.equal(method, "POST");
+      assert.equal(body, "");
+      assert.equal(userAgent, `roy-cli/${pkg.version} (${process.platform}; ${process.arch})`);
+      assert.equal(JSON.parse(await readFile(join(dir, file), "utf8")).accessToken, "access-one");
+      return confirmations === 1 || confirmationUnavailable ? [503, {}] : [204];
+    }
+    if (path === "/v1/auth/cli-config") return [200, { issuer: base, clientId: "public-client" }];
     if (path === "/.well-known/oauth-authorization-server")
       return [
         200,
@@ -687,6 +706,8 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   const saved = { token: "" };
   const login = await run(["auth", "login"], saved);
   assert.equal(login.code, 0, login.err);
+  assert.equal(confirmations, 2);
+  assert.doesNotMatch(login.err, /could not confirm/);
   assert.equal(login.out.trim(), "Signed in as Alex Lee (alex@example.test) in Example Org.");
   assert.match(login.err, /approve\?code=AB-CD/);
   assert.doesNotMatch(login.err + login.out, /private-device|private-refresh|access-one/);
@@ -745,6 +766,17 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.deepEqual(JSON.parse(await readFile(join(dir, file), "utf8")), updateState);
   assert.equal(requests.at(-1).path, "/revoke");
   assert.equal((await run(["auth", "status"], saved)).code, 1);
+  assert.equal(confirmations, 2);
+
+  confirmationUnavailable = true;
+  rotations = 0;
+  profileUnavailable = false;
+  const unconfirmed = await run(["auth", "login", "--json"], saved);
+  assert.equal(unconfirmed.code, 0, unconfirmed.err);
+  assert.equal(confirmations, 5);
+  assert.match(unconfirmed.err, /Credentials saved, but the API could not confirm/);
+  assert.deepEqual(JSON.parse(unconfirmed.out), { ...ids, ...fields, api: origin });
+  assert.equal((await run(["auth", "status"], saved)).code, 0);
 });
 
 test("listing a named workspace waits for an SSH address, respects cooldown, and excludes the host SSH port", async (t) => {

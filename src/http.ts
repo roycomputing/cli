@@ -1,4 +1,5 @@
 import { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 
 export function secureUrl(value: string): URL {
   const url = URL.parse(value);
@@ -27,9 +28,12 @@ export function apiOrigin(): string {
 }
 
 export async function request(url: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set("User-Agent", `roy-cli/${pkg.version} (${process.platform}; ${process.arch})`);
   try {
     return await fetch(url, {
       ...init,
+      headers,
       redirect: "error",
       signal: init?.signal ?? AbortSignal.timeout(30_000),
     });
