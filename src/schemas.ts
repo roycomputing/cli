@@ -5,9 +5,14 @@ export const computerIdSchema = z
   .length(16)
   .regex(/^comp_[A-Za-z0-9]{11}$/u);
 
+export const workspaceNameSchema = z
+  .string()
+  .regex(/^[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?![\s\S])/u);
+
 const time = z.iso.datetime();
 const nameAndId = z.object({ id: z.string(), prettyName: z.string() });
 const summary = nameAndId.extend({
+  id: computerIdSchema,
   assignedUserId: z.string().nullable(),
   createdAt: time,
   updatedAt: time,
@@ -104,6 +109,16 @@ export const sshKeys = z.object({
   keys: z.array(z.object({ key: z.string(), comment: z.string(), options: z.string() })),
   invalidLineNumbers: z.array(z.int()).optional(),
 });
+const savedKey = z.object({
+  key: z.string(),
+  comment: z.string(),
+  use: z.enum(["computers-only", "workspaces-only", "both-computers-and-workspaces"]),
+  createdAt: time,
+  updatedAt: time,
+});
+export const savedSshKeys = z.object({ keys: z.array(savedKey) });
+export type SavedKeyUse = z.infer<typeof savedKey>["use"];
+
 export const identity = z.object({
   userId: z.string().min(1),
   orgId: z.string().min(1),

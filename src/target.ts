@@ -1,6 +1,7 @@
-import { get } from "./client.js";
+import { api, get } from "./client.js";
 import { accessToken, soleComputer } from "./credentials.js";
-import { computers } from "./schemas.js";
+import { json } from "./http.js";
+import { computers, refresh } from "./schemas.js";
 import { computerId } from "./output.js";
 
 export const computerHelp = "computer ID (needed if you have more than one assigned computer)";
@@ -31,4 +32,11 @@ export async function computerTarget(explicit: string | undefined, argument = "-
     return computerId(first.id);
   });
   return { id, token };
+}
+
+export async function refreshWorkspaceState(id: string, token: string, signal?: AbortSignal) {
+  return json(
+    await api(`computers/${id}/refresh-state`, { method: "POST", token, signal }),
+    refresh,
+  );
 }

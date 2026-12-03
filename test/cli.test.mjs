@@ -129,6 +129,35 @@ async function fixture(t, handler) {
   return { run, requests, origin, directory };
 }
 
+test("groups list commands and direct users to options on the selected command", async (t) => {
+  const { run } = await fixture(t, () => [404, {}]);
+  for (const group of [["ssh-keys"], ["computers", "ssh-keys"]]) {
+    const usage = `roy ${group.join(" ")} <command>`;
+    const help = await run([...group, "--help"]);
+    assert.equal(help.code, 0, help.err);
+    assert.ok(help.out.startsWith(`Usage: ${usage}\n`));
+    assert.match(help.out, /Commands:\n +list\s/);
+    assert.doesNotMatch(help.out, /Options:|\[options\]|--json|^ +help\s/m);
+    assert.ok(help.out.includes(`Run ${usage} --help for options and examples.`));
+    const bare = await run(group);
+    assert.equal(bare.err, help.out);
+  }
+  const save = await run(["ssh-keys", "save", "--help"]);
+  assert.match(save.out, /Usage: roy ssh-keys save \[options\]/);
+  assert.match(save.out, /--key-file/);
+  assert.match(save.out, /--json/);
+  assert.doesNotMatch(save.out, /--version/);
+  const bareRoot = await run([]);
+  assert.doesNotMatch(bareRoot.err, /-V|--version/);
+  const rootHelp = await run(["--help"]);
+  assert.match(rootHelp.out, /-V, --version/);
+  for (const text of [bareRoot.err, rootHelp.out]) {
+    const commands = text.split("Commands:\n")[1].split("\n\n")[0];
+    const names = Array.from(commands.matchAll(/^  (\S+)/gm), (match) => match[1]);
+    assert.deepEqual(names.slice(-2), ["version", "help"]);
+  }
+});
+
 test("an empty or relative XDG_CONFIG_HOME falls back to the platform config directory", async (t) => {
   const { run, directory } = await fixture(t, () => [404, {}]);
   for (const xdg of ["", "relative"]) {
@@ -307,13 +336,43 @@ test(
 
 test("commands cover every product endpoint and preserve explicit output format", async (t) => {
   const base = `/v1/computers/${id}`;
+  const order = {
+    id: "order_fixture",
+    createdAt: "2026-01-02T23:30:00Z",
+    indicativeStatusPrettyString: "Being fulfilled",
+    indicativeBillingStatusPrettyString: "Active",
+    cancelAtPeriodEnd: false,
+    cancelAt: null,
+    canceledAt: null,
+    endedAt: null,
+    purchase: null,
+    recurring: null,
+    computer: null,
+  };
+  const orders = [
+    order,
+    {
+      ...order,
+      id: "order_with_computer",
+      indicativeStatusPrettyString: "Valid",
+      purchase: { specs: server.specs, country: server.country },
+      recurring: {
+        amountBeforeTax: 2500,
+        currency: "usd",
+        interval: "monthly",
+        currentPeriodStart: "2026-10-01T00:00:00Z",
+        currentPeriodEnd: "2026-11-01T00:00:00Z",
+      },
+      computer: { id, prettyName: "Example", createdAt: observed, updatedAt: observed },
+    },
+  ];
   const capturedAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
   const lastUpdate = { ...cache, snapshot: { ...snapshot, capturedAt } };
   let computerCache = lastUpdate;
   const { run, requests } = await fixture(t, ({ method, path, auth }) => {
     assert.equal(auth, "Bearer fixture-access");
     if (path === "/v1/auth/status") return [200, { userId: "user_fixture", orgId: "org_fixture" }];
-    if (path === "/v1/orders") return [200, { orders: [] }];
+    if (path === "/v1/orders") return [200, { orders }];
     if (path === base)
       return [200, { computer: { ...computer, server, stateCache: computerCache } }];
     if (path === base + "/refresh-state")
@@ -331,7 +390,20 @@ test("commands cover every product endpoint and preserve explicit output format"
     assert.deepEqual(last.body && JSON.parse(last.body), body ?? "");
     return JSON.parse(result.out);
   }
-  await check(["orders", "list"], "GET", "/v1/orders");
+  assert.deepEqual(await check(["orders", "list"], "GET", "/v1/orders"), { orders });
+  const listed = await run(["orders", "list"]);
+  assert.equal(listed.code, 0, listed.err);
+  assert.deepEqual(
+    listed.out
+      .trimEnd()
+      .split("\n")
+      .map((line) => line.split(/ {2,}/)),
+    [
+      ["CREATED", "STATUS", "COMPUTER", "COMPUTER ID"],
+      ["Jan 3, 07:30", "Being fulfilled", "—", "—"],
+      ["Jan 3, 07:30", "Valid", "Example", id],
+    ],
+  );
   const beforeDetail = requests.length;
   const detail = await check(["computers", "get", id], "GET", base);
   assert.equal(detail.computer.assignedUserId, "user_fixture");
@@ -388,17 +460,18 @@ test("commands cover every product endpoint and preserve explicit output format"
   );
   for (const name of [null, "website"]) {
     const path = base + (name ? "/workspaces/website/ssh-keys" : "/ssh-keys");
-    const args = name ? [...target, "--workspace", name] : target;
-    await check(["ssh-keys", "list", ...args], "GET", path);
+    const args = name ? [name, ...target] : [id];
+    const group = name ? "workspaces" : "computers";
+    await check([group, "ssh-keys", "list", ...args], "GET", path);
     await check(
-      ["ssh-keys", "add", ...args, "--key-file", "-", "--comment", "public"],
+      [group, "ssh-keys", "add", ...args, "--key-file", "-", "--comment", "public"],
       "POST",
       path,
       { key: publicKey, comment: "public" },
       publicKey + " original comment\n",
     );
     await check(
-      ["ssh-keys", "remove", ...args, "--key-file", "-"],
+      [group, "ssh-keys", "remove", ...args, "--key-file", "-"],
       "DELETE",
       path,
       { key: publicKey },
@@ -418,7 +491,7 @@ test("SSH key files and stdin supply the add comment separately from the key", a
     ["add", ["--key-file", "-"], { key: publicKey, comment: "" }],
     ["remove", ["--key-file", file], { key: publicKey }],
   ]) {
-    const result = await run(["ssh-keys", verb, ...target, ...options], { input: publicKey });
+    const result = await run(["computers", "ssh-keys", verb, id, ...options], { input: publicKey });
     assert.equal(result.code, 0, result.err);
     assert.deepEqual(JSON.parse(requests.at(-1).body), body);
   }
@@ -564,7 +637,7 @@ test("omitted computer IDs resolve a sole assignment and cache it per saved logi
   for (const result of results) assert.equal(result.code, 0, result.err);
   assert.equal(discoveries, before + 1);
   rows = [];
-  const explicit = await saved("ssh-keys", "list", "--computer", secondId);
+  const explicit = await saved("computers", "ssh-keys", "list", secondId);
   assert.equal(explicit.code, 0, explicit.err);
   assert.equal(requests.at(-1).path, `/v1/computers/${secondId}/ssh-keys`);
   const create = await saved("workspaces", "create", "site");
@@ -579,7 +652,7 @@ test("omitted computer IDs resolve a sole assignment and cache it per saved logi
   login.soleComputer.checkedAt = Date.now() - 300_001;
   await writeFile(file, JSON.stringify(login));
   rows = [{ ...computer, id: secondId }];
-  const newTarget = await saved("ssh-keys", "list");
+  const newTarget = await saved("computers", "ssh-keys", "list");
   assert.equal(newTarget.code, 0, newTarget.err);
   assert.equal(requests.at(-1).path, `/v1/computers/${secondId}/ssh-keys`);
 });
@@ -597,7 +670,7 @@ test("errors stay on stderr, invalid targets and private key inputs never reach 
     publicKey + "\n" + publicKey + "\n",
     "restrict " + publicKey + "\n",
   ]) {
-    const invalid = await run(["ssh-keys", "add", ...target, "--key-file", "-"], { input });
+    const invalid = await run(["computers", "ssh-keys", "add", id, "--key-file", "-"], { input });
     assert.equal(invalid.code, 1);
     assert.match(invalid.err, /Expected one OpenSSH public key/);
   }
@@ -614,6 +687,7 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   let rotations = 0;
   let profileRequests = 0;
   let denyStatus = false;
+  let denyDeviceLogin = false;
   let profileUnavailable = false;
   const ids = { userId: "user_fixture", orgId: "org_fixture" };
   let fields = {
@@ -676,6 +750,7 @@ test("device approval, concurrent refresh, verified identity and logout", async 
       }
       assert.equal(form.get("device_code"), "private-device");
       assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:device_code");
+      if (denyDeviceLogin) return [400, { error: "access_denied" }];
       return [
         200,
         {
@@ -717,12 +792,24 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.equal(pings, 2);
   assert.doesNotMatch(login.err, /CLI ping could not be recorded/);
   assert.equal(login.out.trim(), "Signed in as Alex Lee (alex@example.test) in Example Org.");
+  assert.doesNotMatch(login.err, /replace that sign-in/);
   assert.match(login.err, /approve\?code=AB-CD/);
   assert.doesNotMatch(login.err + login.out, /private-device|private-refresh|access-one/);
   assert.deepEqual(await readdir(dir), [file]);
   if (process.platform !== "win32") {
     assert.equal((await stat(join(dir, file))).mode & 0o777, 0o600);
   }
+  denyDeviceLogin = true;
+  const repeat = await run(["auth", "login", "--json"], saved);
+  assert.equal(repeat.code, 1);
+  assert.equal(repeat.out, "");
+  assert.ok(
+    repeat.err.startsWith(
+      "Currently signed in as Alex Lee (alex@example.test) in Example Org. Completing this login will replace that sign-in.\nOpen ",
+    ),
+    repeat.err,
+  );
+  denyDeviceLogin = false;
   const statuses = await Promise.all([
     run(["auth", "status", "--json"], saved),
     run(["auth", "status"], saved),
@@ -779,8 +866,10 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   pingUnavailable = true;
   rotations = 0;
   profileUnavailable = false;
+  await writeFile(join(dir, file), "{");
   const loginWithFailedPing = await run(["auth", "login", "--json"], saved);
   assert.equal(loginWithFailedPing.code, 0, loginWithFailedPing.err);
+  assert.doesNotMatch(loginWithFailedPing.err, /replace that sign-in/);
   assert.equal(pings, 5);
   assert.match(
     loginWithFailedPing.err,
@@ -790,7 +879,7 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.equal((await run(["auth", "status"], saved)).code, 0);
 });
 
-test("listing a named workspace waits for an SSH address, respects cooldown, and excludes the host SSH port", async (t) => {
+test("listing a named workspace waits for an SSH address, respects cooldown, and excludes the computer SSH port", async (t) => {
   let count = 0;
   let first;
   let available = true;
@@ -902,7 +991,7 @@ test("SSH-key listings show the file modification time only when available", asy
     200,
     path.includes("/workspaces/") ? { keys: [] } : { keys, lastModifiedAt },
   ]);
-  const args = ["ssh-keys", "list", ...target];
+  const args = ["computers", "ssh-keys", "list", id];
   const host = await run(args);
   assert.equal(host.code, 0, host.err);
   assert.equal(host.out, "Last modified 3 hours ago\nNo SSH keys.\n");
@@ -911,7 +1000,7 @@ test("SSH-key listings show the file modification time only when available", asy
   const populated = await run(args);
   assert.equal(populated.code, 0, populated.err);
   assert.match(populated.out, /^Last modified 3 hours ago\nFINGERPRINT +COMMENT\n/);
-  const workspaceArgs = [...args, "--workspace", "website"];
+  const workspaceArgs = ["workspaces", "ssh-keys", "list", "website", ...target];
   const workspace = await run(workspaceArgs);
   assert.equal(workspace.code, 0, workspace.err);
   assert.equal(workspace.out, "No SSH keys.\n");
@@ -941,18 +1030,20 @@ test("SSH-key fingerprints match OpenSSH and identify the exact key on the selec
   const { run, requests } = await fixture(t, ({ method }) =>
     method === "GET" ? [200, { keys }] : [204],
   );
-  const list = await run(["ssh-keys", "list", ...target]);
+  const list = await run(["computers", "ssh-keys", "list", id]);
   assert.equal(list.code, 0, list.err);
   const [header, first, second] = list.out.trimEnd().split("\n");
   assert.deepEqual(header.split(/\s+/), ["FINGERPRINT", "COMMENT"]);
   assert.deepEqual(first.split(/\s+/), [fingerprint, "a".repeat(28) + "🌟…"]);
   assert.deepEqual(second.split(/\s+/), [fingerprint, "b".repeat(30)]);
-  const json = await run(["ssh-keys", "list", ...target, "--json"]);
+  const json = await run(["computers", "ssh-keys", "list", id, "--json"]);
   assert.deepEqual(JSON.parse(json.out).keys[0], { ...entry, fingerprint });
 
   for (const workspace of [undefined, "website"]) {
-    const args = ["ssh-keys", "remove", ...target, "--fingerprint", fingerprint];
-    if (workspace) args.push("--workspace", workspace);
+    const args = workspace
+      ? ["workspaces", "ssh-keys", "remove", workspace, ...target]
+      : ["computers", "ssh-keys", "remove", id];
+    args.push("--fingerprint", fingerprint);
     const path = `/v1/computers/${id}${workspace ? "/workspaces/website/ssh-keys" : "/ssh-keys"}`;
     const before = requests.length;
     const result = await run(args);
@@ -966,7 +1057,7 @@ test("SSH-key fingerprints match OpenSSH and identify the exact key on the selec
     );
     assert.deepEqual(JSON.parse(requests.at(-1).body), { key });
   }
-  const args = ["ssh-keys", "remove", ...target, "--fingerprint", fingerprint];
+  const args = ["computers", "ssh-keys", "remove", id, "--fingerprint", fingerprint];
   keys = [{ ...entry, key: certificate }];
   const cert = await run(args);
   assert.equal(cert.code, 0, cert.err);
@@ -979,16 +1070,199 @@ test("SSH-key fingerprints match OpenSSH and identify the exact key on the selec
   keys = [];
   const missing = await run(args);
   assert.equal(missing.code, 1);
-  assert.match(missing.err, /No SSH key matches.*roy ssh-keys list/);
+  assert.match(missing.err, /No SSH key matches.*roy computers ssh-keys list/);
   for (const options of [
     [],
     ["--fingerprint", "short"],
     ["--fingerprint", fingerprint, "--key-file", "-"],
   ]) {
-    assert.equal((await run(["ssh-keys", "remove", ...target, ...options])).code, 2);
+    assert.equal((await run(["computers", "ssh-keys", "remove", id, ...options])).code, 2);
   }
   assert.deepEqual(
     requests.slice(before).map((r) => r.method),
     ["GET", "GET"],
   );
+});
+
+test("account keys preserve saved settings by file or fingerprint and can be managed without a computer", async (t) => {
+  const path = "/v1/me/saved-ssh-keys";
+  const saved = new Map();
+  const { run, directory, requests } = await fixture(t, (request) => {
+    assert.equal(request.path, path);
+    if (request.method === "GET") return [200, { keys: [...saved.values()] }];
+    const entry = JSON.parse(request.body);
+    if (request.method === "POST") {
+      saved.set(entry.key, { ...entry, createdAt: observed, updatedAt: observed });
+    } else {
+      assert.equal(request.method, "DELETE");
+      saved.delete(entry.key);
+    }
+    return [204];
+  });
+  const file = join(directory, "fixture.pub");
+  // ECDSA fixture with base64 padding to test canonical key identity.
+  const key =
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBCBsXU+AvGZu8rfJuD/eA1bARYC6gh9BhP+Vs5R/cG0xjHqGM3y+AGX+cjF03fRgt5k8wbgTebD7gCKC/G7EGI=";
+  await writeFile(file, key + " laptop\n");
+  const account = (...args) => run(["--json", "ssh-keys", ...args]);
+  const byFile = ["--key-file", file, "--account-only"];
+  const first = await account("save", ...byFile);
+  assert.equal(first.code, 0, first.err);
+  const { fingerprint, use } = JSON.parse(first.out);
+  assert.equal(use, "both-computers-and-workspaces");
+  assert.equal(saved.get(key).comment, "laptop");
+
+  const byFingerprint = ["--fingerprint", fingerprint, "--account-only"];
+  const edited = await account(
+    "save",
+    ...byFingerprint,
+    "--use",
+    "workspaces",
+    "--comment",
+    "desk",
+  );
+  assert.equal(edited.code, 0, edited.err);
+  await writeFile(file, key.replace(/=+$/, "") + " other comment\n");
+  const reapplied = await account("save", ...byFile);
+  assert.equal(reapplied.code, 0, reapplied.err);
+  const list = await account("list");
+  assert.deepEqual(JSON.parse(list.out).keys, [
+    {
+      key,
+      comment: "desk",
+      use: "workspaces-only",
+      createdAt: observed,
+      updatedAt: observed,
+      fingerprint,
+    },
+  ]);
+  assert.match((await run(["ssh-keys", "list"])).out, /workspaces\s+desk/);
+
+  const before = requests.length;
+  for (const verb of ["save", "remove"]) {
+    for (const options of [
+      [],
+      ["--fingerprint", "invalid"],
+      [...byFingerprint, "--key-file", file],
+    ]) {
+      assert.equal((await account(verb, ...options)).code, 2);
+    }
+  }
+  assert.equal((await account("save", ...byFile, "--use", "invalid")).code, 2);
+  assert.equal(requests.length, before);
+  const removed = await account("remove", ...byFingerprint);
+  assert.equal(removed.code, 0, removed.err);
+  assert.equal(JSON.parse(removed.out).account, "removed");
+  assert.equal(saved.size, 0);
+});
+
+test("applying account keys reports discovery and applies the intended action to each environment", async (t) => {
+  const accountPath = "/v1/me/saved-ssh-keys";
+  const listPath = "/v1/computers?assigned=me&excludeInstalling=true";
+  const host = `/v1/computers/${id}`;
+  const refreshPath = host + "/refresh-state";
+  const workspace = host + "/workspaces/website/ssh-keys";
+  const { run, requests } = await fixture(t, ({ method, path }) => {
+    if (path === accountPath && method === "GET") return [200, { keys: [] }];
+    if (path === listPath) return [200, { computers: [computer] }];
+    if (path === refreshPath)
+      return [200, { stateCache: cache, refreshed: false, retryAfterMs: 2000 }];
+    return [204];
+  });
+  for (const [verb, use, hostMethod, workspaceMethod] of [
+    ["save", undefined, "POST", "POST"],
+    ["save", "computers", "POST", "DELETE"],
+    ["save", "workspaces", "DELETE", "POST"],
+    ["remove", undefined, "DELETE", "DELETE"],
+  ]) {
+    const before = requests.length;
+    const args = ["ssh-keys", verb, "--key-file", "-"];
+    if (use) args.push("--use", use);
+    const result = await run(args, { input: publicKey + " laptop" });
+    assert.equal(result.code, 0, result.err);
+    assert.equal(result.err, "");
+    assert.match(
+      result.out,
+      /Listing your assigned computers.*\nEligible computers: 1\.\nRefreshing workspace state on Example .*\n.*workspaces found in the cached snapshot: 1\./,
+    );
+    assert.match(result.out, /Targets confirmed: 2\. Failed: 0\./);
+    const calls = requests.slice(before);
+    assert.deepEqual(
+      calls.map(({ method, path }) => [method, path]),
+      [
+        ...(verb === "save"
+          ? [
+              ["GET", accountPath],
+              ["POST", accountPath],
+            ]
+          : [["DELETE", accountPath]]),
+        ["GET", listPath],
+        ["POST", refreshPath],
+        [hostMethod, host + "/ssh-keys"],
+        [workspaceMethod, workspace],
+      ],
+    );
+    for (const [call, label] of [
+      [calls.at(-2), `Computer Example (${id})`],
+      [calls.at(-1), "/ website"],
+    ]) {
+      const add = call.method === "POST";
+      assert.deepEqual(
+        JSON.parse(call.body),
+        add ? { key: publicKey, comment: "laptop" } : { key: publicKey },
+      );
+      assert.ok(result.out.includes(`${label}: ${add ? "adding" : "removing"} key…\n`));
+      assert.ok(result.out.includes(`${label}: key ${add ? "present" : "absent"}.`));
+    }
+  }
+});
+
+test("partial account key application preserves confirmed changes and continues after failures", async (t) => {
+  const secondId = "comp_00000000002";
+  const host = `/v1/computers/${id}`;
+  const second = `/v1/computers/${secondId}`;
+  let failAccount = false;
+  let failListing = false;
+  const { run, requests } = await fixture(t, ({ path }) => {
+    if (path === "/v1/me/saved-ssh-keys")
+      return failAccount ? [409, { error: "Account update failed" }] : [204];
+    if (path.includes("?assigned=me"))
+      return failListing
+        ? [503, {}]
+        : [200, { computers: [computer, { ...computer, id: secondId }] }];
+    if (path === host + "/refresh-state") return [503, { error: "Refresh failed" }];
+    if (path === second + "/refresh-state")
+      return [200, { stateCache: cache, refreshed: true, retryAfterMs: 0 }];
+    if (path === second + "/ssh-keys") return [503, { error: "Computer unavailable" }];
+    return [204];
+  });
+  const remove = () =>
+    run(["ssh-keys", "remove", "--key-file", "-", "--json"], { input: publicKey });
+  const partial = await remove();
+  assert.equal(partial.code, 1);
+  assert.match(partial.err, /Account key removed\./);
+  assert.match(partial.err, /workspace discovery failed.*Refresh failed/);
+  assert.match(partial.err, /retry with roy ssh-keys remove --key-file/);
+  const data = JSON.parse(partial.out);
+  assert.equal(data.account, "removed");
+  assert.deepEqual(data.discoveryErrors, [{ computer: id, error: "HTTP 503: Refresh failed" }]);
+  assert.deepEqual(data.targets, [
+    { computer: id, action: "remove" },
+    { computer: secondId, action: "remove", error: "HTTP 503: Computer unavailable" },
+    { computer: secondId, workspace: "website", action: "remove" },
+  ]);
+  failListing = true;
+  const listing = await remove();
+  assert.equal(listing.code, 1);
+  const failed = JSON.parse(listing.out);
+  assert.equal(failed.account, "removed");
+  assert.equal(failed.discoveryErrors.length, 1);
+  assert.deepEqual(failed.targets, []);
+  failAccount = true;
+  const before = requests.length;
+  const account = await remove();
+  assert.equal(account.code, 1);
+  assert.match(account.err, /Account update failed/);
+  assert.equal(account.out, "");
+  assert.equal(requests.length, before + 1);
 });

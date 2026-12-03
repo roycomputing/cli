@@ -7,7 +7,7 @@ import { locked, read, store } from "./state.js";
 
 const cacheLifetimeMs = 5 * 60_000;
 
-async function readLogin(file: string) {
+export async function readLogin(file?: string) {
   const state = await read(file);
   return state && "accessToken" in state ? state : undefined;
 }
@@ -93,7 +93,9 @@ export async function accessToken(): Promise<string> {
   return locked(async (file) => {
     const current = await readLogin(file);
     if (!current) {
-      throw new Error(`No login for ${apiOrigin()}. Run roy auth login.`);
+      const api = apiOrigin();
+      const message = api === productionOrigin ? "You are not signed in." : `No login for ${api}.`;
+      throw new Error(`${message} Run roy auth login.`);
     }
     if (current.expiresAt > Date.now() + 30_000) {
       return current.accessToken;

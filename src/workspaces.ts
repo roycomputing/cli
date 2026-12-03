@@ -1,13 +1,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { InvalidArgumentError, type Command } from "commander";
-import { computerHelp, computerTarget } from "./target.js";
+import { computerHelp, computerTarget, refreshWorkspaceState } from "./target.js";
 import { localTimezone } from "./timezone.js";
 import { accessToken } from "./credentials.js";
 import { connectionPort, workspaceTable, withSshCommand } from "./workspace-list.js";
 import { api, mutate } from "./client.js";
 import { json } from "./http.js";
 import { computerId, workspaceName, example, output, timeAgo } from "./output.js";
-import { detail, refresh } from "./schemas.js";
+import { detail } from "./schemas.js";
 
 function waitSeconds(value: string): number {
   const seconds = Number(value);
@@ -25,10 +25,7 @@ async function fetchWorkspaces(id: string, token: string, name: string | undefin
   try {
     for (;;) {
       signal?.throwIfAborted();
-      const data = await json(
-        await api(`computers/${id}/refresh-state`, { method: "POST", token: bearer, signal }),
-        refresh,
-      );
+      const data = await refreshWorkspaceState(id, bearer, signal);
       const snapshot = data.stateCache?.snapshot;
       if (snapshot) {
         const selected = name
@@ -83,7 +80,7 @@ async function listWorkspaces(
   );
 }
 
-export function registerWorkspaces(program: Command): void {
+export function registerWorkspaces(program: Command): Command {
   const group = program
     .command("workspaces")
     .description("Manage workspaces on an assigned computer");
@@ -133,4 +130,5 @@ export function registerWorkspaces(program: Command): void {
       },
     );
   }
+  return group;
 }

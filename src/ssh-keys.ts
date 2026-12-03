@@ -7,6 +7,8 @@ import { computerId, workspaceName, example, output, table, timeAgo } from "./ou
 import { sshFingerprint } from "./ssh-fingerprint.js";
 import { sshKeys } from "./schemas.js";
 
+const keyFileHelp = "OpenSSH public key file, or - for stdin";
+
 async function publicKey(file: string): Promise<{ key: string; comment: string }> {
   if (file === "-" && process.stdin.isTTY) {
     throw new Error("Pipe an OpenSSH public key to stdin or use --key-file <path>.");
@@ -34,32 +36,66 @@ async function publicKey(file: string): Promise<{ key: string; comment: string }
   if (!type || !blob || line.includes("\0")) {
     throw new Error("Expected one OpenSSH public key. Use the .pub file.");
   }
-  return { key: type + " " + blob, comment };
+  const canonical = Buffer.from(blob, "base64").toString("base64");
+  if (blob !== canonical && blob !== canonical.replace(/=+$/u, "")) {
+    throw new Error("Invalid OpenSSH public key encoding.");
+  }
+  return { key: type + " " + canonical, comment };
 }
 
 function fingerprintArgument(value: string): string {
   if (!/^SHA256:[A-Za-z0-9+/]{43}(?![\s\S])/u.test(value)) {
-    throw new InvalidArgumentError("Use the full SHA256: fingerprint from roy ssh-keys list.");
+    throw new InvalidArgumentError("Use the full SHA256: fingerprint from the key listing.");
   }
   return value;
 }
 
+export interface KeyOptions {
+  keyFile?: string;
+  fingerprint?: string;
+  comment?: string;
+}
+
+export function keySelector(cmd: Command): Command {
+  return cmd
+    .option("--key-file <path>", keyFileHelp)
+    .addOption(
+      new Option("--fingerprint <fingerprint>", "full SHA256 fingerprint from the key listing")
+        .argParser(fingerprintArgument)
+        .conflicts("keyFile"),
+    );
+}
+
+export async function readSelector(
+  cmd: Command,
+  options: KeyOptions,
+): Promise<{ key: string; comment: string } | { fingerprint: string }> {
+  if (options.keyFile !== undefined) {
+    return publicKey(options.keyFile);
+  }
+  if (options.fingerprint === undefined) {
+    cmd.error("Specify --fingerprint <fingerprint> or --key-file <path>.");
+  }
+  return { fingerprint: options.fingerprint };
+}
+
 const characters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
-function shortComment(comment: string): string {
+export function shortComment(comment: string): string {
   const parts = Array.from(characters.segment(comment), (part) => part.segment);
   return parts.length > 30 ? parts.slice(0, 29).join("") + "…" : comment;
 }
 
-async function listKeys(path: string, token: string, hint?: string) {
-  const data = await json(await api(path, { token, hint }), sshKeys);
-  const keys = data.keys.map((entry) =>
-    Object.assign(entry, { fingerprint: sshFingerprint(entry.key) }),
-  );
-  return { ...data, keys };
+export function withFingerprint<T extends { key: string }>(entry: T) {
+  return Object.assign(entry, { fingerprint: sshFingerprint(entry.key) });
 }
 
-function matchingKey(
+async function listKeys(path: string, token: string, hint?: string) {
+  const data = await json(await api(path, { token, hint }), sshKeys);
+  return { ...data, keys: data.keys.map((entry) => withFingerprint(entry)) };
+}
+
+export function matchingKey(
   keys: { key: string; fingerprint: string | null }[],
   fingerprint: string,
   inspect: string,
@@ -77,97 +113,103 @@ function matchingKey(
   return key;
 }
 
-export function registerKeys(program: Command): void {
-  const group = program
+export function targetKeyPath(computer: string, workspace?: string): string {
+  const base = `computers/${computer}`;
+  return workspace
+    ? `${base}/workspaces/${encodeURIComponent(workspace)}/ssh-keys`
+    : `${base}/ssh-keys`;
+}
+
+export async function changeTargetKey(
+  path: string,
+  add: boolean,
+  key: string,
+  comment: string | undefined,
+  token: string,
+  hint?: string,
+): Promise<void> {
+  await mutate(path, add ? "POST" : "DELETE", 204, add ? { key, comment } : { key }, hint, token);
+}
+
+export function registerTargetKeys(parent: Command, scope: "computers" | "workspaces"): void {
+  const workspace = scope === "workspaces";
+  const group = parent
     .command("ssh-keys")
-    .description("Manage SSH public keys for the roy account");
+    .description(
+      workspace ? "Manage SSH keys on one workspace" : "Manage SSH keys on one computer",
+    );
   for (const verb of ["list", "add", "remove"]) {
     const cmd = group
       .command(verb)
-      .description(`${verb} SSH public keys for the host or one workspace`)
-      .option("--computer <id>", computerHelp, computerId)
-      .option("--workspace <name>", "target this workspace (default: host)", workspaceName);
-    const fileHelp = "OpenSSH public key file, or - for stdin";
-    if (verb === "remove") {
+      .description(`${verb} SSH public keys on this ${workspace ? "workspace" : "computer"}`);
+    if (workspace) {
       cmd
-        .option("--key-file <path>", fileHelp)
-        .addOption(
-          new Option("--fingerprint <fingerprint>", "SHA256 fingerprint from roy ssh-keys list")
-            .argParser(fingerprintArgument)
-            .conflicts("keyFile"),
-        );
+        .argument("<name>", "workspace name", workspaceName)
+        .option("--computer <id>", computerHelp, computerId);
+    } else {
+      cmd.argument("[id]", computerHelp, computerId);
     }
-    if (verb === "add") {
-      cmd.requiredOption("--key-file <path>", fileHelp);
-      cmd.option("--comment <text>", "override the public key comment");
+    if (verb === "remove") {
+      keySelector(cmd);
+    } else if (verb === "add") {
+      cmd
+        .requiredOption("--key-file <path>", keyFileHelp)
+        .option("--comment <text>", "override the public key comment");
     }
     example(
       cmd,
-      verb === "remove"
-        ? "ssh-keys remove --workspace website --fingerprint <fingerprint>"
-        : `ssh-keys ${verb} --workspace website${verb === "add" ? " --key-file ~/.ssh/id_ed25519.pub" : ""}`,
-    ).action(
-      async (options: {
-        computer?: string;
-        workspace?: string;
-        keyFile?: string;
-        fingerprint?: string;
-        comment?: string;
-      }) => {
-        const file = options.keyFile ? await publicKey(options.keyFile) : undefined;
-        if (verb !== "list" && !file && !options.fingerprint) {
-          cmd.error("Specify --fingerprint <fingerprint> or --key-file <path>.");
-        }
-        const { id: computer, token } = await computerTarget(options.computer);
-        const workspacePath = options.workspace ? `/workspaces/${options.workspace}` : "";
-        const path = `computers/${computer}${workspacePath}/ssh-keys`;
-        const hint = options.workspace
-          ? `Inspect with: roy workspaces list --computer ${computer}`
-          : undefined;
-        if (verb === "list") {
-          const data = await listKeys(path, token, hint);
-          let text = table(
-            ["FINGERPRINT", "COMMENT"],
-            data.keys.map((k) => [
-              k.fingerprint ?? "Fingerprint unavailable",
-              shortComment(k.comment),
-            ]),
-            "No SSH keys.",
-          );
-          if (data.lastModifiedAt) {
-            text = `Last modified ${timeAgo(data.lastModifiedAt)}\n${text}`;
-          }
-          const invalid = data.invalidLineNumbers ?? [];
-          if (invalid.length > 0) {
-            text += `\nInvalid key lines: ${invalid.join(", ")}`;
-          }
-          output(cmd, data, text);
-          return;
-        }
-        const inspect = `roy ssh-keys list --computer ${computer}${options.workspace ? ` --workspace ${options.workspace}` : ""}`;
-        let key = file?.key;
-        if (options.fingerprint) {
-          const { keys } = await listKeys(path, token, hint);
-          key = matchingKey(keys, options.fingerprint, inspect);
-        }
-        await mutate(
-          path,
-          verb === "add" ? "POST" : "DELETE",
-          204,
-          verb === "add" ? { key, comment: options.comment ?? file?.comment } : { key },
-          `Inspect keys with: ${inspect}. ${hint ?? ""}`.trimEnd(),
-          token,
+      `${scope} ssh-keys ${verb}${workspace ? " website" : ""}${verb === "list" ? "" : " --key-file ~/.ssh/id_ed25519.pub"}`,
+    ).action(async (target: string | undefined, options: KeyOptions & { computer?: string }) => {
+      const selector = verb === "list" ? undefined : await readSelector(cmd, options);
+      const { id: computer, token } = await computerTarget(
+        workspace ? options.computer : target,
+        workspace ? "--computer <id>" : "<id>",
+      );
+      const name = workspace ? target : undefined;
+      const path = targetKeyPath(computer, name);
+      const hint = name ? `Inspect with: roy workspaces list --computer ${computer}` : undefined;
+      if (!selector) {
+        const data = await listKeys(path, token, hint);
+        let text = table(
+          ["FINGERPRINT", "COMMENT"],
+          data.keys.map((k) => [
+            k.fingerprint ?? "Fingerprint unavailable",
+            shortComment(k.comment),
+          ]),
+          "No SSH keys.",
         );
-        output(
-          cmd,
-          {
-            computer,
-            workspace: options.workspace,
-            status: verb === "add" ? "present" : "absent",
-          },
-          `SSH public key is ${verb === "add" ? "present" : "absent"} on ${options.workspace ?? "the host"}.`,
-        );
-      },
-    );
+        if (data.lastModifiedAt) {
+          text = `Last modified ${timeAgo(data.lastModifiedAt)}\n${text}`;
+        }
+        const invalid = data.invalidLineNumbers ?? [];
+        if (invalid.length > 0) {
+          text += `\nInvalid key lines: ${invalid.join(", ")}`;
+        }
+        output(cmd, data, text);
+        return;
+      }
+      const inspect = name
+        ? `roy workspaces ssh-keys list ${name} --computer ${computer}`
+        : `roy computers ssh-keys list ${computer}`;
+      const key =
+        "key" in selector
+          ? selector.key
+          : matchingKey((await listKeys(path, token, hint)).keys, selector.fingerprint, inspect);
+      const add = verb === "add";
+      await changeTargetKey(
+        path,
+        add,
+        key,
+        options.comment ?? ("comment" in selector ? selector.comment : undefined),
+        token,
+        `Inspect keys with: ${inspect}. ${hint ?? ""}`.trimEnd(),
+      );
+      const status = add ? "present" : "absent";
+      output(
+        cmd,
+        { computer, workspace: name, status },
+        `SSH public key is ${status} on ${name ?? "the computer"}.`,
+      );
+    });
   }
 }

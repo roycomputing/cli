@@ -48,7 +48,7 @@ async function listComputers(options: { all?: boolean }, cmd: Command): Promise<
   );
 }
 
-export function registerComputers(program: Command): void {
+export function registerComputers(program: Command): Command {
   const group = program.command("computers").description("Find and manage computers");
   group
     .command("list")
@@ -85,7 +85,7 @@ export function registerComputers(program: Command): void {
         [
           `Computer: ${plain(prettyName)} (${id})`,
           `Assigned user: ${assignedUser(assignedUserId, user)}`,
-          `Host SSH: ssh -p 2999 roy@${server.ipv4}`,
+          `Computer SSH: ssh -p 2999 roy@${server.ipv4}`,
           `Location: ${plain(server.country)}`,
           `Hardware: ${isBareMetal ? "Bare-metal " : ""}${hardware}`,
           `Installation: ${plain(server.installation?.status ?? (server.isMarkedAsInstalling ? "installing" : "No installation in progress"))}`,
@@ -118,6 +118,7 @@ export function registerComputers(program: Command): void {
       }),
     "computers reinstall <id>",
   );
+  return group;
 }
 
 export function registerOrders(program: Command): void {
@@ -128,16 +129,24 @@ export function registerOrders(program: Command): void {
     .description("List the latest 20 orders")
     .action(async (_, cmd: Command) => {
       const data = await get("orders", orders);
+      const date = new Intl.DateTimeFormat("en", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: localTimezone(),
+      });
       output(
         cmd,
         data,
         table(
-          ["ORDER", "STATUS", "BILLING", "COMPUTER"],
+          ["CREATED", "STATUS", "COMPUTER", "COMPUTER ID"],
           data.orders.map((row) => [
-            row.id,
+            date.format(new Date(row.createdAt)),
             row.indicativeStatusPrettyString,
-            row.indicativeBillingStatusPrettyString,
             row.computer?.prettyName ?? "—",
+            row.computer?.id ?? "—",
           ]),
           "No orders.",
         ),

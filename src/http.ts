@@ -46,7 +46,7 @@ export async function json<T>(response: Response, schema: z.ZodType<T>): Promise
   const value: unknown = await response.json().catch(() => null);
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    throw new Error("Unexpected response format. Check that the CLI and API are up to date.");
+    throw new Error("Unexpected response format. Check that the CLI is up to date.");
   }
   return parsed.data;
 }

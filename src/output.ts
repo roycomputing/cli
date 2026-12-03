@@ -1,5 +1,5 @@
 import { InvalidArgumentError, type Command } from "commander";
-import { computerIdSchema } from "./schemas.js";
+import { computerIdSchema, workspaceNameSchema } from "./schemas.js";
 import { plain } from "./http.js";
 
 const relativeTime = new Intl.RelativeTimeFormat("en");
@@ -57,7 +57,7 @@ export function computerId(value: string): string {
 }
 
 export function workspaceName(value: string): string {
-  if (!/^[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?![\s\S])/u.test(value)) {
+  if (!workspaceNameSchema.safeParse(value).success) {
     throw new InvalidArgumentError(
       "Use 1–63 ASCII letters, digits or hyphens. Start with a letter and end with a letter or digit.",
     );
