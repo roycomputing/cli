@@ -129,25 +129,32 @@ export function registerOrders(program: Command): void {
     .description("List the latest 20 orders")
     .action(async (_, cmd: Command) => {
       const data = await get("orders", orders);
+      const timeZone = localTimezone();
       const date = new Intl.DateTimeFormat("en", {
         month: "short",
         day: "numeric",
+        timeZone,
+      });
+      const time = new Intl.DateTimeFormat("en", {
         hour: "2-digit",
         minute: "2-digit",
         hourCycle: "h23",
-        timeZone: localTimezone(),
+        timeZone,
       });
       output(
         cmd,
         data,
         table(
           ["CREATED", "STATUS", "COMPUTER", "COMPUTER ID"],
-          data.orders.map((row) => [
-            date.format(new Date(row.createdAt)),
-            row.indicativeStatusPrettyString,
-            row.computer?.prettyName ?? "—",
-            row.computer?.id ?? "—",
-          ]),
+          data.orders.map((row) => {
+            const created = new Date(row.createdAt);
+            return [
+              `${date.format(created)}, ${time.format(created)}`,
+              row.indicativeStatusPrettyString,
+              row.computer?.prettyName ?? "—",
+              row.computer?.id ?? "—",
+            ];
+          }),
           "No orders.",
         ),
       );
