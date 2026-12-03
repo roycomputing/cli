@@ -116,19 +116,19 @@ export async function deviceLogin(): Promise<Credential> {
   throw new Error("Login code expired. Run roy auth login to get a new code.");
 }
 
-export async function sendCliPing(token: string): Promise<boolean> {
+export async function sendCliPing(token: string, maxAttempts: number): Promise<boolean> {
   const url = `${apiOrigin()}/v1/auth/hi-from-cli`;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await request(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(5000),
     }).catch(() => null);
     if (response?.ok) {
       return true;
     }
     if (
-      attempt === 3 ||
+      attempt === maxAttempts ||
       (response && response.status < 500 && ![408, 429].includes(response.status))
     ) {
       break;
@@ -151,12 +151,19 @@ export async function sendCliPing(token: string): Promise<boolean> {
   return false;
 }
 
-export async function refreshCredential(current: Credential): Promise<Credential> {
-  const result = await post(current.tokenEndpoint, {
-    client_id: current.clientId,
-    grant_type: "refresh_token",
-    refresh_token: current.refreshToken,
-  });
+export async function refreshCredential(
+  current: Credential,
+  signal?: AbortSignal,
+): Promise<Credential> {
+  const result = await post(
+    current.tokenEndpoint,
+    {
+      client_id: current.clientId,
+      grant_type: "refresh_token",
+      refresh_token: current.refreshToken,
+    },
+    signal,
+  );
   if (!result.ok) {
     throw new Error(`Could not refresh login (${await oauthError(result)}). Run roy auth login.`);
   }

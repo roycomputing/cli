@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { Command, CommanderError, Help } from "commander";
-import { accessToken, currentUser, logout, readLogin, saveLogin } from "./credentials.js";
+import {
+  accessToken,
+  backgroundCliPing,
+  currentUser,
+  logout,
+  readLogin,
+  saveLogin,
+} from "./credentials.js";
 import { registerComputers, registerOrders } from "./computers.js";
 import { registerWorkspaces } from "./workspaces.js";
 import { apiOrigin, plain, productionOrigin } from "./http.js";
@@ -40,15 +47,10 @@ program.addHelpText(
   "\nStart with roy auth login, then roy computers list.\nUse roy <command> <subcommand> --help for arguments and examples.",
 );
 let noticeMode: "daily" | "cached" = "cached";
-program.hook("preAction", (_, command) => {
-  if (process.stdout.isTTY && process.stderr.isTTY && !usesJson(command)) {
-    noticeMode = "daily";
-  }
-});
 const auth = program
   .command("auth")
   .description("Sign in and inspect the active user and organization");
-example(
+const login = example(
   auth
     .command("login")
     .description("Sign in using a browser on any device")
@@ -67,7 +69,7 @@ example(
       const credentials = await deviceLogin();
       const user = await refreshProfile(credentials.accessToken);
       await saveLogin({ ...credentials, profile: user, profileAttemptAt: Date.now() });
-      if (!(await sendCliPing(credentials.accessToken))) {
+      if (!(await sendCliPing(credentials.accessToken, 3))) {
         process.stderr.write("Credentials saved, but the CLI ping could not be recorded.\n");
       }
       output(
@@ -78,11 +80,12 @@ example(
     }),
   "auth login",
 );
-auth
+const status = auth
   .command("status")
   .description("Verify your login and show the active user and organization")
   .action(async (_, cmd: Command) => {
-    const user = await currentUser(await accessToken(), "verify");
+    const token = await accessToken();
+    const user = await currentUser(token, "verify");
     const api = apiOrigin();
     const apiLine = api === productionOrigin ? "" : `\nAPI: ${api}`;
     output(
@@ -90,6 +93,7 @@ auth
       { ...user, api },
       `User: ${userLabel(user)}\nOrganization: ${plain(user.orgName ?? user.orgId)}${apiLine}`,
     );
+    await sendCliPing(token, 1);
   });
 example(
   auth
@@ -160,6 +164,15 @@ function configureGroupHelp(parent: Command): void {
 }
 configureGroupHelp(program);
 
+let backgroundPing: Promise<void> | undefined;
+program.hook("preAction", (_, command) => {
+  backgroundPing =
+    command === login || command === status ? Promise.resolve() : backgroundCliPing();
+  if (process.stdout.isTTY && process.stderr.isTTY && !usesJson(command)) {
+    noticeMode = "daily";
+  }
+});
+
 try {
   await program.parseAsync();
 } catch (error) {
@@ -173,6 +186,8 @@ try {
   }
 }
 
+// Help and version flags can finish parsing without running an action.
+backgroundPing ??= backgroundCliPing();
 if (!version.opts<{ check?: boolean }>().check || Number(process.exitCode ?? 0) !== 0) {
   // Update service or cache failures must never change the command's result.
   const latest = await latestVersion(noticeMode).catch(() => null);
@@ -181,3 +196,4 @@ if (!version.opts<{ check?: boolean }>().check || Number(process.exitCode ?? 0) 
     process.stderr.write(`${updateNotice(latest, command)}\n`);
   }
 }
+await backgroundPing;

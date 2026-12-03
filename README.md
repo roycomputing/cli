@@ -62,6 +62,8 @@ Run `roy --help` to explore commands. Add `--json` for machine-readable output. 
 
 Browser login saves credentials in your user configuration directory. Use `roy auth status` to verify the active user and organization and `roy auth logout` to remove the login. For automation, supply an access token through `ROYCOMPUTING_TOKEN`.
 
+A successful login or status check reports CLI activity. Other commands, including help and version, silently attempt an activity ping at most once every six hours when credentials are available. Login and status leave the six-hour interval unchanged.
+
 ## Releasing
 
 Set the version in `package.json` and push a matching stable tag such as `v0.1.0` on that commit. GitHub Actions tests all six standalone binaries and the packed npm package. After the tests pass, separate jobs publish the binaries to GitHub Releases and the tested tarball to npm with the `latest` dist-tag. If one publish job fails, choose **Re-run failed jobs** on that workflow run.

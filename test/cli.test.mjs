@@ -64,9 +64,10 @@ const server = {
   },
 };
 
-async function fixture(t, handler) {
+async function fixture(t, handler, onPing = () => [204]) {
   const directory = await mkdtemp(join(tmpdir(), "roy-cli-"));
   const requests = [];
+  const pings = [];
   const http = createServer(async (req, res) => {
     try {
       let body = "";
@@ -78,8 +79,9 @@ async function fixture(t, handler) {
         userAgent: req.headers["user-agent"],
         body,
       };
-      requests.push(call);
-      const [status, data] = await handler(call, origin);
+      const ping = call.path === "/v1/auth/hi-from-cli";
+      (ping ? pings : requests).push(call);
+      const [status, data] = await (ping ? onPing : handler)(call, origin);
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(data));
     } catch (error) {
@@ -126,8 +128,83 @@ async function fixture(t, handler) {
       proc.on("close", (code) => resolve({ out, err, code }));
     });
   }
-  return { run, requests, origin, directory };
+  return { run, requests, pings, origin, directory };
 }
+
+test("background pings share a six-hour interval across commands, even after failure", async (t) => {
+  const { run, pings, origin, directory } = await fixture(
+    t,
+    ({ path }) =>
+      path === "/v1/auth/status"
+        ? [200, { userId: "user_fixture", orgId: "org_fixture" }]
+        : [200, { orders: [] }],
+    () => [503, {}],
+  );
+  const file = join(
+    directory,
+    "roycomputing",
+    createHash("sha256").update(origin).digest("hex") + ".json",
+  );
+  const help = await run(["--help"], { token: "" });
+  assert.equal(help.code, 0, help.err);
+  assert.equal((await run(["--help"], { tokenOrigin: "https://other.example.test" })).code, 0);
+  assert.equal(pings.length, 0);
+
+  const commands = [["--help"], ["--version"], ["--json", "orders", "list"]];
+  const results = await Promise.all(commands.map((args) => run(args)));
+  for (const result of results) {
+    assert.equal(result.code, 0, result.err);
+    assert.equal(result.err, "");
+  }
+  assert.equal(results[0].out, help.out);
+  assert.deepEqual(JSON.parse(results[2].out), { orders: [] });
+  assert.equal(pings.length, 1);
+  assert.equal(pings[0].method, "POST");
+  assert.equal(pings[0].auth, "Bearer fixture-access");
+  assert.equal(pings[0].body, "");
+
+  const state = JSON.parse(await readFile(file, "utf8"));
+  assert.ok(state.lastBackgroundPingAttemptAt > 0);
+  const sixHours = 6 * 60 * 60_000;
+  state.lastBackgroundPingAttemptAt = Date.now() - sixHours + 60_000;
+  await writeFile(file, JSON.stringify(state));
+  await run(["orders", "list"]);
+  assert.equal(pings.length, 1);
+  const status = await run(["auth", "status", "--json"]);
+  assert.equal(status.code, 0, status.err);
+  assert.equal(status.err, "");
+  assert.equal(JSON.parse(status.out).userId, "user_fixture");
+  assert.equal(pings.length, 2);
+  assert.equal(
+    JSON.parse(await readFile(file, "utf8")).lastBackgroundPingAttemptAt,
+    state.lastBackgroundPingAttemptAt,
+  );
+
+  state.lastBackgroundPingAttemptAt = Date.now() - sixHours;
+  await writeFile(file, JSON.stringify(state));
+  await run(["help", "orders"]);
+  assert.equal(pings.length, 3);
+  await run(["--version"]);
+  assert.equal(pings.length, 3);
+
+  await writeFile(
+    file,
+    JSON.stringify({
+      accessToken: "saved-token",
+      refreshToken: "refresh",
+      expiresAt: Date.now() + 3600_000,
+      tokenEndpoint: origin + "/token",
+      clientId: "public-client",
+    }),
+  );
+  const logout = await run(["auth", "logout"], { token: "" });
+  assert.equal(logout.code, 0, logout.err);
+  assert.equal(pings.length, 4);
+  assert.equal(pings.at(-1).auth, "Bearer saved-token");
+  const afterLogout = JSON.parse(await readFile(file, "utf8"));
+  assert.ok(afterLogout.lastBackgroundPingAttemptAt > 0);
+  assert.equal(afterLogout.accessToken, undefined);
+});
 
 test("groups list commands and direct users to options on the selected command", async (t) => {
   const { run } = await fixture(t, () => [404, {}]);
@@ -682,7 +759,6 @@ test("errors stay on stderr, invalid targets and private key inputs never reach 
 });
 
 test("device approval, concurrent refresh, verified identity and logout", async (t) => {
-  let pings = 0;
   let pingUnavailable = false;
   let rotations = 0;
   let profileRequests = 0;
@@ -696,17 +772,17 @@ test("device approval, concurrent refresh, verified identity and logout", async 
     email: "alex@example.test",
     orgName: "Example Org",
   };
-  const { run, requests, origin, directory } = await fixture(t, async (call, base) => {
-    const { path, auth, method, userAgent, body } = call;
-    if (path === "/v1/auth/hi-from-cli") {
-      pings++;
-      assert.equal(auth, "Bearer access-one");
-      assert.equal(method, "POST");
-      assert.equal(body, "");
-      assert.equal(userAgent, `roy-cli/${pkg.version} (${process.platform}; ${process.arch})`);
+  async function onPing({ auth, method, userAgent, body }) {
+    assert.equal(method, "POST");
+    assert.equal(body, "");
+    assert.equal(userAgent, `roy-cli/${pkg.version} (${process.platform}; ${process.arch})`);
+    if (auth === "Bearer access-one") {
       assert.equal(JSON.parse(await readFile(join(dir, file), "utf8")).accessToken, "access-one");
-      return pings === 1 || pingUnavailable ? [503, {}] : [204];
     }
+    return pings.length === 1 || pingUnavailable ? [503, {}] : [204];
+  }
+  function onRequest(call, base) {
+    const { path, auth, body } = call;
     if (path === "/v1/auth/cli-config") return [200, { issuer: base, clientId: "public-client" }];
     if (path === "/.well-known/oauth-authorization-server")
       return [
@@ -779,17 +855,21 @@ test("device approval, concurrent refresh, verified identity and logout", async 
     }
     assert.equal(path, "/v1/auth/status");
     return denyStatus ? [403, { error: "Membership required" }] : [200, ids];
-  });
+  }
+  const { run, requests, pings, origin, directory } = await fixture(t, onRequest, onPing);
   const dir = join(directory, "roycomputing");
   const file = createHash("sha256").update(origin).digest("hex") + ".json";
   const checked = { attemptedAt: Date.now(), latest: "0.0.0" };
-  const updateState = { updateChecks: { npm: checked, standalone: checked } };
+  const updateState = {
+    updateChecks: { npm: checked, standalone: checked },
+    lastBackgroundPingAttemptAt: 1,
+  };
   await mkdir(dir);
   await writeFile(join(dir, file), JSON.stringify(updateState));
   const saved = { token: "" };
   const login = await run(["auth", "login"], saved);
   assert.equal(login.code, 0, login.err);
-  assert.equal(pings, 2);
+  assert.equal(pings.length, 2);
   assert.doesNotMatch(login.err, /CLI ping could not be recorded/);
   assert.equal(login.out.trim(), "Signed in as Alex Lee (alex@example.test) in Example Org.");
   assert.doesNotMatch(login.err, /replace that sign-in/);
@@ -823,6 +903,11 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.match(statuses[1].out, /^User: Alex Lee \(alex@example\.test\)$/m);
   assert.equal(rotations, 1);
   assert.equal(profileRequests, 1);
+  assert.deepEqual(
+    pings.map((ping) => ping.auth),
+    ["Bearer access-one", "Bearer access-one", "Bearer access-two", "Bearer access-two"],
+  );
+  assert.equal(JSON.parse(await readFile(join(dir, file), "utf8")).lastBackgroundPingAttemptAt, 1);
 
   async function expireProfile() {
     const path = join(dir, file);
@@ -837,6 +922,11 @@ test("device approval, concurrent refresh, verified identity and logout", async 
     requests.slice(before).map((r) => r.path),
     ["/v1/computers?assigned=me"],
   );
+  assert.equal(pings.length, 5);
+  updateState.lastBackgroundPingAttemptAt = JSON.parse(
+    await readFile(join(dir, file), "utf8"),
+  ).lastBackgroundPingAttemptAt;
+  assert.ok(updateState.lastBackgroundPingAttemptAt > 1);
   await expireProfile();
   fields = { lastName: "Rivera", orgName: "Renamed Org" };
   const concurrent = await Promise.all([list(), list(), list()]);
@@ -861,7 +951,7 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   assert.deepEqual(JSON.parse(await readFile(join(dir, file), "utf8")), updateState);
   assert.equal(requests.at(-1).path, "/revoke");
   assert.equal((await run(["auth", "status"], saved)).code, 1);
-  assert.equal(pings, 2);
+  assert.equal(pings.length, 7);
 
   pingUnavailable = true;
   rotations = 0;
@@ -870,7 +960,7 @@ test("device approval, concurrent refresh, verified identity and logout", async 
   const loginWithFailedPing = await run(["auth", "login", "--json"], saved);
   assert.equal(loginWithFailedPing.code, 0, loginWithFailedPing.err);
   assert.doesNotMatch(loginWithFailedPing.err, /replace that sign-in/);
-  assert.equal(pings, 5);
+  assert.equal(pings.length, 10);
   assert.match(
     loginWithFailedPing.err,
     /Credentials saved, but the CLI ping could not be recorded/,

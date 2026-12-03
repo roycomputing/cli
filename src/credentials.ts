@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { apiOrigin, productionOrigin } from "./http.js";
-import { refreshCredential, revoke, type Credential } from "./oauth.js";
+import { refreshCredential, revoke, sendCliPing, type Credential } from "./oauth.js";
 import { fetchIdentity, matchingProfile, refreshProfile } from "./profile.js";
 import type { Identity } from "./schemas.js";
 import { locked, read, store } from "./state.js";
@@ -16,7 +16,11 @@ export function saveLogin(value: Credential): Promise<void> {
   return locked(async (file) => {
     // A fresh login can also replace a damaged credential file.
     const previous = await read(file).catch(() => null);
-    await store(file, { ...value, updateChecks: previous?.updateChecks });
+    await store(file, {
+      ...value,
+      updateChecks: previous?.updateChecks,
+      lastBackgroundPingAttemptAt: previous?.lastBackgroundPingAttemptAt,
+    });
   });
 }
 
@@ -80,14 +84,19 @@ export async function soleComputer(token: string, lookup: () => Promise<string>)
   });
 }
 
-export async function accessToken(): Promise<string> {
+function environmentToken(): string | undefined {
   const token = process.env.ROYCOMPUTING_TOKEN;
+  if (token && (process.env.ROYCOMPUTING_TOKEN_ORIGIN ?? productionOrigin) !== apiOrigin()) {
+    throw new Error(
+      "ROYCOMPUTING_TOKEN belongs to another API. Unset it to use the saved login, or set ROYCOMPUTING_TOKEN_ORIGIN for a token issued for this origin.",
+    );
+  }
+  return token;
+}
+
+export async function accessToken(signal?: AbortSignal): Promise<string> {
+  const token = environmentToken();
   if (token) {
-    if ((process.env.ROYCOMPUTING_TOKEN_ORIGIN ?? productionOrigin) !== apiOrigin()) {
-      throw new Error(
-        "ROYCOMPUTING_TOKEN belongs to another API. Unset it to use the saved login, or set ROYCOMPUTING_TOKEN_ORIGIN for a token issued for this origin.",
-      );
-    }
     return token;
   }
   return locked(async (file) => {
@@ -100,10 +109,46 @@ export async function accessToken(): Promise<string> {
     if (current.expiresAt > Date.now() + 30_000) {
       return current.accessToken;
     }
-    const next = await refreshCredential(current);
+    const next = await refreshCredential(current, signal);
     await store(file, next);
     return next.accessToken;
   });
+}
+
+function backgroundPingDue(lastAttempt: number | undefined): boolean {
+  return lastAttempt === undefined || Date.now() - lastAttempt >= 6 * 60 * 60_000;
+}
+
+export async function backgroundCliPing(): Promise<void> {
+  try {
+    const cached = await read();
+    if (!backgroundPingDue(cached?.lastBackgroundPingAttemptAt)) {
+      return;
+    }
+    let token = environmentToken();
+    if (!token) {
+      if (!cached || !("accessToken" in cached)) {
+        return;
+      }
+      token =
+        cached.expiresAt > Date.now()
+          ? cached.accessToken
+          : await accessToken(AbortSignal.timeout(5000));
+    }
+    const claimed = await locked(async (file) => {
+      const state = await read(file);
+      if (!backgroundPingDue(state?.lastBackgroundPingAttemptAt)) {
+        return false;
+      }
+      await store(file, { ...state, lastBackgroundPingAttemptAt: Date.now() });
+      return true;
+    });
+    if (claimed) {
+      await sendCliPing(token, 1);
+    }
+  } catch {
+    // Missing credentials, cache contention or a failed ping must not affect the command.
+  }
 }
 
 export async function logout(): Promise<void> {
@@ -114,11 +159,12 @@ export async function logout(): Promise<void> {
         await revoke(current);
       }
     } finally {
-      if (current?.updateChecks) {
+      if (current?.updateChecks || current?.lastBackgroundPingAttemptAt !== undefined) {
         // Logout must still remove the tokens if the cache cannot be rewritten.
-        await store(file, { updateChecks: current.updateChecks }).catch(() =>
-          rm(file, { force: true }),
-        );
+        await store(file, {
+          updateChecks: current.updateChecks,
+          lastBackgroundPingAttemptAt: current.lastBackgroundPingAttemptAt,
+        }).catch(() => rm(file, { force: true }));
       } else {
         await rm(file, { force: true });
       }

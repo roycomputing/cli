@@ -19,11 +19,12 @@ const updateChecks = withFallback(
   {},
 );
 
-// Keep existing login files readable and allow an update cache before login or after logout.
-const savedState = z.union([
-  credential.extend({ updateChecks: updateChecks.optional() }),
-  z.strictObject({ updateChecks }),
-]);
+// The cache can exist with or without a saved login.
+const cacheFields = {
+  updateChecks: updateChecks.optional(),
+  lastBackgroundPingAttemptAt: withFallback(z.number(), 0).optional(),
+};
+const savedState = z.union([credential.extend(cacheFields), z.strictObject(cacheFields)]);
 type SavedState = z.infer<typeof savedState>;
 
 function credentialFile(): string {
