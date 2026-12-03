@@ -1,5 +1,7 @@
 # RoyComputing CLI
 
+[![npm version](https://img.shields.io/npm/v/@roycomputing/cli.svg)](https://www.npmjs.com/package/@roycomputing/cli)
+
 Manage your computers, workspaces, orders and SSH keys from a terminal.
 
 ## Installation
