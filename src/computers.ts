@@ -85,9 +85,9 @@ export function registerComputers(program: Command): Command {
         [
           `Computer: ${plain(prettyName)} (${id})`,
           `Assigned user: ${assignedUser(assignedUserId, user)}`,
-          `Computer SSH: ssh -p 2999 roy@${server.ipv4}`,
-          `Location: ${plain(server.country)}`,
-          `Hardware: ${isBareMetal ? "Bare-metal " : ""}${hardware}`,
+          `Computer SSH (host): ssh -p 2999 roy@${server.ipv4}`,
+          `Computer dashboard: https://app.roycomputing.com/${id}`,
+          `Hardware: ${isBareMetal ? "Bare-metal " : ""}${hardware} (${plain(server.country)})`,
           `Installation: ${plain(server.installation?.status ?? (server.isMarkedAsInstalling ? "installing" : "No installation in progress"))}`,
           "",
           snapshot

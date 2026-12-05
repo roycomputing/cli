@@ -574,7 +574,7 @@ test("SSH key files and stdin supply the add comment separately from the key", a
   }
 });
 
-test("computers get displays available CPU counts and drive specifications", async (t) => {
+test("computers get displays host SSH, dashboard, and hardware with location", async (t) => {
   const specs = structuredClone(server.specs);
   const { run } = await fixture(t, () => [
     200,
@@ -601,10 +601,11 @@ test("computers get displays available CPU counts and drive specifications", asy
     specs.diskInterface = diskInterface;
     const result = await run(["computers", "get", id]);
     assert.equal(result.code, 0, result.err);
-    assert.equal(
-      result.out.split("\n").find((line) => line.startsWith("Hardware:")),
-      `Hardware: ${label}`,
-    );
+    const lines = result.out.split("\n");
+    assert.ok(lines.includes(`Computer SSH (host): ssh -p 2999 roy@${server.ipv4}`));
+    assert.ok(lines.includes(`Computer dashboard: https://app.roycomputing.com/${id}`));
+    assert.ok(lines.includes(`Hardware: ${label} (${server.country})`));
+    assert.doesNotMatch(result.out, /^Location:/m);
   }
 });
 
